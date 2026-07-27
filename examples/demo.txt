@@ -1,0 +1,11 @@
+# Demo configuration - every common directive
+Preamp: -6.5 dB
+Filter 1: ON LSC Fc 105 Hz Gain -2.7 dB Q 0.7
+Filter 2: ON PK Fc 5731 Hz Gain 5.7 dB Q 0.98
+Filter 3: ON PK Fc 1592 Hz Gain -3.5 dB Q 1.06
+Filter 4: ON HSC Fc 10000 Hz Gain 1 dB Q 0.7
+Filter 5: OFF LP Fc 12000 Hz
+GraphicEQ: 20 -5.4; 100 -2; 1000 0; 10000 3.5
+Delay: 5 ms
+Convolution: irs\room.wav
+Include: Presets\bass.txt

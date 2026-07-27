@@ -1,0 +1,31 @@
+# Kinera Celest Wyvern Qing - Music & Cinema
+# Harman-target correction plus a voicing layer for music and film.
+#
+# Filters 1-10 are the AutoEQ correction to the Harman in-ear
+# target, decoded from the database shipped with Peace.
+# Filters 11-15 are the voicing layer:
+#   55 Hz +3 dB - sub-bass weight for film LFE, below the midbass
+#   320 Hz -1 dB - clears lower-mid congestion under dialogue
+#   2600 Hz +1.5 dB - presence lift for vocal and dialogue intelligibility
+#   7000 Hz -2 dB - tames the SPD tweeter's sibilance region
+#   12500 Hz +1 dB - a little air and room ambience for cinema
+#
+# Peak of the filter chain is +5.3 dB, so the preamp below cancels
+# it to leave the output free of digital clipping.
+
+Preamp: -5.6 dB
+Filter 1: ON LSC Fc 105 Hz Gain 0.4 dB Q 0.7
+Filter 2: ON PK Fc 6062 Hz Gain 5.7 dB Q 2.88
+Filter 3: ON PK Fc 725 Hz Gain -7.6 dB Q 0.23
+Filter 4: ON PK Fc 8832 Hz Gain 5.2 dB Q 1.62
+Filter 5: ON PK Fc 633 Hz Gain 8.9 dB Q 0.47
+Filter 6: ON HSC Fc 10000 Hz Gain 0.8 dB Q 0.7
+Filter 7: ON PK Fc 3330 Hz Gain 1.2 dB Q 4.08
+Filter 8: ON PK Fc 2408 Hz Gain -1 dB Q 3.42
+Filter 9: ON PK Fc 39 Hz Gain -0.3 dB Q 2.03
+Filter 10: ON PK Fc 903 Hz Gain 0.4 dB Q 3.71
+Filter 11: ON LSC Fc 55 Hz Gain 3 dB Q 0.7
+Filter 12: ON PK Fc 320 Hz Gain -1 dB Q 1
+Filter 13: ON PK Fc 2600 Hz Gain 1.5 dB Q 1.4
+Filter 14: ON PK Fc 7000 Hz Gain -2 dB Q 2.5
+Filter 15: ON HSC Fc 12500 Hz Gain 1 dB Q 0.7
