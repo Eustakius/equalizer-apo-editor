@@ -181,25 +181,61 @@ def preset_icon() -> QIcon:
     return _finish(pixmap, painter)
 
 
-def app_icon() -> QIcon:
-    """A frequency-response curve, used as the window icon."""
-    pixmap = QPixmap(32, 32)
+#: Equaliser bars, tallest in the middle. Bar heights as a fraction of the
+#: icon, and the colour of each.
+_BARS = [
+    (0.46, "#5AC8FA"),
+    (0.74, "#7BE0A4"),
+    (0.92, "#FFD166"),
+    (0.62, "#FF8A73"),
+    (0.36, "#C792EA"),
+]
+
+
+def app_pixmap(size: int) -> QPixmap:
+    """Render the application icon at an arbitrary size.
+
+    Drawn rather than loaded so it stays sharp at every size Windows asks
+    for, from the 16 px tree view up to the 256 px preview.
+    """
+    pixmap = QPixmap(size, size)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing)
-    painter.setBrush(QColor("#f7f7f7"))
-    painter.setPen(QPen(QColor("#8a8a8a"), 1.2))
-    painter.drawRoundedRect(QRectF(1.5, 1.5, 29.0, 29.0), 3.0, 3.0)
-    painter.setPen(QPen(QColor("#dcdcdc"), 1.0))
-    for x in (9, 16, 23):
-        painter.drawLine(QPointF(x, 4), QPointF(x, 28))
-    painter.drawLine(QPointF(4, 16), QPointF(28, 16))
-    curve = QPainterPath()
-    curve.moveTo(4, 21)
-    curve.cubicTo(10, 21, 11, 8, 16, 8)
-    curve.cubicTo(21, 8, 22, 24, 28, 20)
-    painter.setPen(QPen(QColor("#c00000"), 2.0))
-    painter.setBrush(Qt.NoBrush)
-    painter.drawPath(curve)
+
+    # Dark rounded plate so the bars stay legible on any desktop background.
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor("#232A38"))
+    inset = size * 0.02
+    painter.drawRoundedRect(
+        QRectF(inset, inset, size - 2 * inset, size - 2 * inset),
+        size * 0.22,
+        size * 0.22,
+    )
+
+    count = len(_BARS)
+    margin = size * 0.16
+    span = size - 2 * margin
+    slot = span / count
+    width = slot * 0.56
+    radius = min(width / 2.0, size * 0.06)
+    floor = size - margin
+
+    for index, (height, colour) in enumerate(_BARS):
+        bar_height = span * height
+        x = margin + index * slot + (slot - width) / 2.0
+        painter.setBrush(QColor(colour))
+        painter.drawRoundedRect(
+            QRectF(x, floor - bar_height, width, bar_height), radius, radius
+        )
+
     painter.end()
-    return QIcon(pixmap)
+    return pixmap
+
+
+def app_icon() -> QIcon:
+    """Window and taskbar icon, carrying every size Windows may ask for."""
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        icon.addPixmap(app_pixmap(size))
+    return icon
