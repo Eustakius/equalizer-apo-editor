@@ -91,17 +91,70 @@ Things that cost real time, documented so they cost you none:
   widget per line will hang on them, so this one asks for confirmation above
   2000 lines.
 
-## Examples
+## Presets
 
-`examples/` contains parametric EQ presets for the Kinera Celest Wyvern family,
-decoded from the AutoEQ database that ships with Peace. Each model has a
-`Reference` preset (the plain correction to the Harman in-ear target) and a
-`Music and Cinema` preset that adds a voicing layer on top.
+Two independent layers, which is the useful way to think about EQ:
 
-The preamp in each was computed by running the whole filter chain through this
-project's own analysis engine and cancelling the measured peak — it lands within
-0.3 dB of the value AutoEQ itself publishes, which is a decent cross-check on
-the filter maths.
+1. **A device correction** — measured, model-specific, makes your headphones
+   neutral.
+2. **A voicing** — a taste choice, device-independent, applied on top.
+
+### Voicings
+
+`presets/voicing/` holds ready use-case tone shapes. Each is safe on its own or
+stacked after a correction.
+
+| Voicing | For |
+|---|---|
+| `Reference` | No colouration — the A/B baseline |
+| `Cinematic` | Film and TV: LFE weight, dialogue clear of the bass, ambience |
+| `Music - Warm` | Long listening without fatigue |
+| `Music - Balanced` | A light touch for already-neutral gear |
+| `Bass Boost` | Electronic and action, with a lower-mid cut to stay defined |
+| `Vocal and Podcast` | Speech intelligibility |
+| `Gaming - Positional` | Footsteps over explosions |
+| `Night - Low Volume` | Loudness compensation for quiet listening |
+
+Every preamp is computed by running the chain through this project's analysis
+engine and cancelling the measured peak, so none of them can clip. Regenerate
+or edit them with `python tools/build_voicings.py`.
+
+### A correction for your own headphones
+
+Peace ships compressed AutoEQ and OPRA databases in Equalizer APO's config
+directory — **8,200 measured models** on a typical install. `tools/autoeq_import.py`
+decodes them into normal APO presets:
+
+```bat
+python tools\autoeq_import.py --search "hd 600"
+python tools\autoeq_import.py --model "Sennheiser HD 600"
+python tools\autoeq_import.py --model "Sennheiser HD 600" --voicing Cinematic
+```
+
+The last form merges both layers into one file and recomputes the preamp for the
+combined chain. Output goes to your `config\Presets\` folder by default.
+
+The recomputed preamp lands within 0.3 dB of the value AutoEQ itself publishes,
+which is a reasonable cross-check on the filter maths in `apoeditor/dsp/`.
+
+### On "Harman" and "Dolby Atmos" presets
+
+The **Harman target** is a real, research-backed curve, and it is what the
+AutoEQ corrections above already target — there is nothing extra to enable.
+
+**Atmos cannot be reproduced with an equaliser.** It is object-based spatial
+audio requiring a renderer that positions sources in three dimensions; an EQ
+only changes level per frequency and has no mechanism to place a sound above
+you. Any "Atmos preset" for a parametric EQ is marketing. The `Cinematic`
+voicing complements Atmos content but does not create it — for actual
+spatialisation you need Dolby Access or a similar renderer, alongside this.
+
+### Examples
+
+`examples/` contains presets for the Kinera Celest Wyvern family, each with a
+`Reference` version (plain Harman correction) and a `Music and Cinema` version.
+`Kinera Celest Wyvern - Warm with Colour.txt` is a worked example of the two
+layers combined and then tuned by ear over several listening sessions.
 
 ## Layout
 
@@ -111,8 +164,13 @@ apoeditor/
   dsp/        biquad coefficients and the response calculation
   ui/         main window, per-line editors, analysis panel, icons
   paths.py    locates the Equalizer APO installation
+presets/
+  voicing/    device-independent use-case tone shapes
+tools/
+  autoeq_import.py   decode the AutoEQ database into APO presets
+  build_voicings.py  regenerate presets/voicing/
 tests/        parser and filter-maths checks
-examples/     example presets
+examples/     worked example presets
 ```
 
 ## Tests

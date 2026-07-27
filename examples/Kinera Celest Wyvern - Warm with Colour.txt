@@ -1,0 +1,23 @@
+# Kinera Celest Wyvern - Warm with Colour
+# The keeper. Sub-bass weight, restored vocal body, broad shimmer up top,
+# nothing pointy in 5-7 kHz. No channel routing - plain stereo.
+
+Preamp: -7.5 dB
+Filter 1: ON LSC Fc 105 Hz Gain -1 dB Q 0.7
+Filter 2: ON PK Fc 5731 Hz Gain 0.5 dB Q 0.98
+Filter 3: ON PK Fc 1592 Hz Gain -1.5 dB Q 1.06
+Filter 4: ON PK Fc 206 Hz Gain -1 dB Q 0.91
+Filter 5: ON PK Fc 9475 Hz Gain 3 dB Q 1.64
+Filter 6: ON HSC Fc 10000 Hz Gain 0.5 dB Q 0.7
+Filter 7: ON PK Fc 71 Hz Gain 0.8 dB Q 1.83
+Filter 8: ON PK Fc 133 Hz Gain -0.6 dB Q 2.5
+Filter 9: ON PK Fc 3911 Hz Gain -0.5 dB Q 5.45
+Filter 10: ON PK Fc 3130 Hz Gain 0.9 dB Q 4.63
+Filter 11: ON LSC Fc 45 Hz Gain 6.5 dB Q 0.7
+Filter 12: ON PK Fc 30 Hz Gain 2.5 dB Q 1
+Filter 13: ON PK Fc 90 Hz Gain 1.5 dB Q 1.2
+Filter 14: ON PK Fc 300 Hz Gain -0.8 dB Q 1
+Filter 15: ON PK Fc 450 Hz Gain -1 dB Q 1
+Filter 16: ON PK Fc 2600 Hz Gain 2 dB Q 1.2
+Filter 17: ON PK Fc 6300 Hz Gain -2.5 dB Q 1.6
+Filter 18: ON HSC Fc 13000 Hz Gain 2.5 dB Q 0.7

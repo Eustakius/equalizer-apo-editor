@@ -1,0 +1,23 @@
+# Music - Warm
+# Relaxed and non-fatiguing for long listening. Full low end, smooth upper
+# mids, sparkle from the top octave rather than from presence.
+#
+# Bands:
+#       60 Hz     +4 dB  body and warmth
+#      250 Hz     +1 dB  chest weight in vocals and strings
+#     1600 Hz     -1 dB  removes honk
+#     3000 Hz     +1 dB  just enough presence to stay articulate
+#     6300 Hz     -3 dB  the fatigue band
+#    12000 Hz   +1.5 dB  air, not glare
+#
+# Stack it after a device correction with an Include line, e.g.
+#   Include: Presets\MyHeadphone.txt
+# then the filters below.
+
+Preamp: -4.3 dB
+Filter 1: ON LSC Fc 60 Hz Gain 4 dB Q 0.7
+Filter 2: ON PK Fc 250 Hz Gain 1 dB Q 1
+Filter 3: ON PK Fc 1600 Hz Gain -1 dB Q 1
+Filter 4: ON PK Fc 3000 Hz Gain 1 dB Q 1.5
+Filter 5: ON PK Fc 6300 Hz Gain -3 dB Q 1.8
+Filter 6: ON HSC Fc 12000 Hz Gain 1.5 dB Q 0.7

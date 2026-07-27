@@ -1,0 +1,21 @@
+# Gaming - Positional
+# Competitive shooters. Explosions pulled down so they stop masking
+# footsteps and reloads, positional cues raised.
+#
+# Bands:
+#       70 Hz     -3 dB  stops explosions masking everything
+#      250 Hz     -2 dB  clears the mud
+#     2000 Hz     +2 dB  voice comms and reloads
+#     4000 Hz     +3 dB  footstep band
+#     9000 Hz     +2 dB  directional cues and distance
+#
+# Stack it after a device correction with an Include line, e.g.
+#   Include: Presets\MyHeadphone.txt
+# then the filters below.
+
+Preamp: -4.0 dB
+Filter 1: ON LSC Fc 70 Hz Gain -3 dB Q 0.7
+Filter 2: ON PK Fc 250 Hz Gain -2 dB Q 1
+Filter 3: ON PK Fc 2000 Hz Gain 2 dB Q 1
+Filter 4: ON PK Fc 4000 Hz Gain 3 dB Q 1.2
+Filter 5: ON HSC Fc 9000 Hz Gain 2 dB Q 0.7

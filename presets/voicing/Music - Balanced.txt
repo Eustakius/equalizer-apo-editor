@@ -1,0 +1,19 @@
+# Music - Balanced
+# A light touch for gear that is already close to neutral. Small
+# corrections only.
+#
+# Bands:
+#       80 Hz   +1.5 dB  gentle low-end lift
+#      300 Hz     -1 dB  clears lower-mid congestion
+#     3000 Hz     +1 dB  presence
+#    10000 Hz     +1 dB  extension
+#
+# Stack it after a device correction with an Include line, e.g.
+#   Include: Presets\MyHeadphone.txt
+# then the filters below.
+
+Preamp: -1.8 dB
+Filter 1: ON LSC Fc 80 Hz Gain 1.5 dB Q 0.7
+Filter 2: ON PK Fc 300 Hz Gain -1 dB Q 1.2
+Filter 3: ON PK Fc 3000 Hz Gain 1 dB Q 1.5
+Filter 4: ON HSC Fc 10000 Hz Gain 1 dB Q 0.7

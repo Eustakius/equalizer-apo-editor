@@ -1,0 +1,23 @@
+# Cinematic
+# Film and TV. Sub-bass weight for LFE, dialogue pushed clear of the bass,
+# harshness tamed, air for ambience and room tone.
+#
+# Bands:
+#       45 Hz   +5.5 dB  LFE weight, low enough not to muddy the midbass
+#       30 Hz     +2 dB  the rumble you feel rather than hear
+#      350 Hz   -1.5 dB  stops bass masking dialogue
+#     2500 Hz     +2 dB  dialogue intelligibility
+#     6500 Hz   -2.5 dB  takes the edge off effects and sibilance
+#    12000 Hz     +2 dB  ambience, room tone, sense of space
+#
+# Stack it after a device correction with an Include line, e.g.
+#   Include: Presets\MyHeadphone.txt
+# then the filters below.
+
+Preamp: -7.0 dB
+Filter 1: ON LSC Fc 45 Hz Gain 5.5 dB Q 0.7
+Filter 2: ON PK Fc 30 Hz Gain 2 dB Q 1
+Filter 3: ON PK Fc 350 Hz Gain -1.5 dB Q 1
+Filter 4: ON PK Fc 2500 Hz Gain 2 dB Q 1.2
+Filter 5: ON PK Fc 6500 Hz Gain -2.5 dB Q 1.8
+Filter 6: ON HSC Fc 12000 Hz Gain 2 dB Q 0.7

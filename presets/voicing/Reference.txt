@@ -1,0 +1,9 @@
+# Reference
+# No colouration. Use as the A/B baseline, or on top of a device
+# correction when you want the correction alone.
+#
+# Stack it after a device correction with an Include line, e.g.
+#   Include: Presets\MyHeadphone.txt
+# then the filters below.
+
+Preamp: 0.0 dB

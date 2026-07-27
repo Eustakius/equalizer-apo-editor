@@ -1,0 +1,19 @@
+# Bass Boost
+# Heavy low end for electronic music and action, with a lower-mid cut so
+# it stays defined instead of turning to mud.
+#
+# Bands:
+#       60 Hz     +7 dB  the main shelf
+#       35 Hz     +3 dB  sub-bass extension
+#      300 Hz   -1.5 dB  keeps the boost from swamping the mids
+#     3000 Hz     +1 dB  restores clarity lost under the bass
+#
+# Stack it after a device correction with an Include line, e.g.
+#   Include: Presets\MyHeadphone.txt
+# then the filters below.
+
+Preamp: -9.6 dB
+Filter 1: ON LSC Fc 60 Hz Gain 7 dB Q 0.7
+Filter 2: ON PK Fc 35 Hz Gain 3 dB Q 1
+Filter 3: ON PK Fc 300 Hz Gain -1.5 dB Q 1
+Filter 4: ON PK Fc 3000 Hz Gain 1 dB Q 1.5
