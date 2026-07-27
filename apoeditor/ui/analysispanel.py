@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import numpy as np
+import math
+
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
@@ -48,14 +49,14 @@ class ResponseGraph(QWidget):
         self.setAutoFillBackground(True)
 
         self.freqs = analysis.log_frequencies()
-        self.curves: dict[str, np.ndarray] = {}
+        self.curves: dict[str, list[float]] = {}
         self.mode = MAGNITUDE
         self._margin_left = 46
         self._margin_bottom = 22
         self._margin_top = 8
         self._margin_right = 10
 
-    def set_curves(self, curves: dict[str, np.ndarray], freqs: np.ndarray, mode: str):
+    def set_curves(self, curves: dict[str, list[float]], freqs, mode: str):
         self.curves = curves
         self.freqs = freqs
         self.mode = mode
@@ -63,27 +64,26 @@ class ResponseGraph(QWidget):
 
     # -- axis helpers --------------------------------------------------
     def _value_range(self) -> tuple[float, float, float]:
-        values = [v for v in self.curves.values() if len(v)]
-        if not values:
+        stacked = [
+            v
+            for values in self.curves.values()
+            for v in values
+            if math.isfinite(v)
+        ]
+        if not stacked:
             return -20.0, 20.0, 5.0
 
-        stacked = np.concatenate(values)
-        stacked = stacked[np.isfinite(stacked)]
-        if not len(stacked):
-            return -20.0, 20.0, 5.0
-
-        low, high = float(np.min(stacked)), float(np.max(stacked))
+        low, high = min(stacked), max(stacked)
         if self.mode == MAGNITUDE:
             low, high = min(low, -3.0), max(high, 3.0)
         span = max(high - low, 1e-6)
-        step = 10.0 ** np.floor(np.log10(span / 4.0))
+        # Round the tick spacing to a value that reads naturally on an axis.
+        step = 10.0 ** math.floor(math.log10(span / 4.0))
         for multiplier in (1, 2, 2.5, 5, 10):
             if span / (step * multiplier) <= 6:
                 step *= multiplier
                 break
-        low = float(np.floor(low / step) * step)
-        high = float(np.ceil(high / step) * step)
-        return low, high, float(step)
+        return math.floor(low / step) * step, math.ceil(high / step) * step, step
 
     def _plot_rect(self) -> QRectF:
         return QRectF(
@@ -95,9 +95,8 @@ class ResponseGraph(QWidget):
 
     def _x_for(self, freq: float, rect: QRectF) -> float:
         f_min, f_max = self.freqs[0], self.freqs[-1]
-        fraction = (np.log10(freq) - np.log10(f_min)) / (
-            np.log10(f_max) - np.log10(f_min)
-        )
+        low, high = math.log10(f_min), math.log10(f_max)
+        fraction = (math.log10(freq) - low) / (high - low)
         return rect.left() + fraction * rect.width()
 
     def _y_for(self, value: float, low: float, high: float, rect: QRectF) -> float:
@@ -157,9 +156,13 @@ class ResponseGraph(QWidget):
 
         # Curves. Identical channels are drawn once so a stereo config looks clean.
         painter.setClipRect(rect)
-        drawn: list[np.ndarray] = []
+        drawn: list[list[float]] = []
         for index, (name, values) in enumerate(self.curves.items()):
-            if any(np.allclose(values, other, atol=1e-9) for other in drawn):
+            if any(
+                len(values) == len(other)
+                and all(abs(a - b) < 1e-9 for a, b in zip(values, other))
+                for other in drawn
+            ):
                 continue
             drawn.append(values)
             path = QPainterPath()

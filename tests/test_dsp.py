@@ -9,8 +9,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import numpy as np
-
 from apoeditor.config.parser import parse_config
 from apoeditor.dsp import analysis
 
@@ -24,7 +22,8 @@ def magnitude(config):
 
 
 def at(mag, hz):
-    return mag[np.argmin(np.abs(FREQS - hz))]
+    nearest = min(range(len(FREQS)), key=lambda i: abs(FREQS[i] - hz))
+    return mag[nearest]
 
 
 def close(label, value, expected, tolerance=0.05):
@@ -92,13 +91,13 @@ def main():
     # A Q=0.707 shelf must not overshoot; a high-Q one must.
     flat = magnitude("Filter 1: ON LSC Fc 200 Hz Gain 6 dB Q 0.7")
     peaky = magnitude("Filter 1: ON LSC Fc 200 Hz Gain 6 dB Q 2")
-    close("Q 0.7 shelf does not overshoot", float(np.max(flat)), 6.0, 0.1)
-    overshoots = float(np.max(peaky)) > 8.0
+    close("Q 0.7 shelf does not overshoot", max(flat), 6.0, 0.1)
+    overshoots = max(peaky) > 8.0
     if not overshoots:
         FAILURES.append("high-Q shelf overshoots")
     print(
         f"{'PASS' if overshoots else 'FAIL'}  high-Q shelf overshoots: "
-        f"{float(np.max(peaky)):+.2f} dB"
+        f"{max(peaky):+.2f} dB"
     )
 
     # Disabled filters must contribute nothing at all.

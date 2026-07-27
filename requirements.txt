@@ -1,2 +1,5 @@
 PySide6>=6.6
-numpy>=1.24
+
+# That is the whole dependency list. The frequency-response maths is pure
+# Python (apoeditor/dsp/), which keeps the packaged build around 60 MB
+# instead of ~145 MB with a numerical stack bundled in.

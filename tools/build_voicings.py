@@ -15,8 +15,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import numpy as np
-
 from apoeditor.config.parser import parse_config
 from apoeditor.dsp import analysis
 
@@ -123,7 +121,7 @@ def build(rows) -> tuple[str, float, float]:
     mag = analysis.magnitude_db(
         analysis.compute_response(parse_config("\n".join(body)), freqs, fs=48000.0)["L"]
     )
-    peak = float(np.max(mag))
+    peak = max(mag)
     return "\n".join(body), -(max(peak, 0.0) + 0.3), peak
 
 

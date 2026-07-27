@@ -22,6 +22,17 @@ only stops you editing comfortably. This replaces that one piece.
 
 ## Installing
 
+### Standalone build — no Python needed
+
+Download `ApoEditor-win64.zip` from the
+[latest release](https://github.com/Eustakius/equalizer-apo-editor/releases/latest),
+extract it anywhere, and run `ApoEditor.exe`.
+
+It is unsigned, so SmartScreen will warn on first run — **More info → Run
+anyway**. About 60 MB extracted.
+
+### From source
+
 Requires Python 3.10+ and an existing Equalizer APO installation.
 
 ```bat
@@ -34,8 +45,21 @@ python -m venv .venv
 Then run `ConfigurationEditor.bat`, or:
 
 ```bat
-.venv\Scripts\pythonw -m apoeditor [path\to\config.txt]
+.venv\Scripts\pythonw run.py [path\to\config.txt]
 ```
+
+PySide6 is the only dependency — the response maths is pure Python.
+
+### Building the standalone yourself
+
+```bat
+.venv\Scripts\python -m pip install pyinstaller
+.venv\Scripts\python -m PyInstaller --noconfirm --clean ApoEditor.spec
+```
+
+`ApoEditor.spec` strips the Qt modules this application never touches (QML,
+Quick, WebEngine, Pdf, Network, and the ~20 MB `opengl32sw.dll` software
+OpenGL fallback), which takes the build from roughly 150 MB to about 60 MB.
 
 With no argument it opens the `config.txt` of your Equalizer APO installation,
 located via the `HKLM\SOFTWARE\EqualizerAPO` registry key.
@@ -171,6 +195,8 @@ tools/
   build_voicings.py  regenerate presets/voicing/
 tests/        parser and filter-maths checks
 examples/     worked example presets
+run.py            entry point for source runs and the packaged build
+ApoEditor.spec    PyInstaller recipe for the lean standalone build
 ```
 
 ## Tests

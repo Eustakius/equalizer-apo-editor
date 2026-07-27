@@ -23,8 +23,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import numpy as np
-
 from apoeditor.config.parser import parse_config
 from apoeditor.dsp import analysis
 from apoeditor.paths import find_config_dir
@@ -84,7 +82,7 @@ def safe_preamp(bands, extra=None) -> tuple[float, float]:
     mag = analysis.magnitude_db(
         analysis.compute_response(parse_config(text), freqs, fs=48000.0)["L"]
     )
-    peak = float(np.max(mag))
+    peak = max(mag)
     return -(max(peak, 0.0) + 0.3), peak
 
 
