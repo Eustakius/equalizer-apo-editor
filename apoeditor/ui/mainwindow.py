@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QCheckBox,
+    QComboBox,
     QFileDialog,
     QFrame,
     QLabel,
@@ -37,6 +38,7 @@ from ..paths import default_config_path, find_config_dir
 from . import icons
 from .analysispanel import AnalysisPanel
 from .linewidget import LineWidget
+from .theme import THEMES, build_stylesheet, get_theme, save_theme_preference
 
 #: Above this many lines the widget-per-line list becomes unusably slow.
 LARGE_FILE_LINES = 2000
@@ -57,6 +59,8 @@ class MainWindow(QMainWindow):
         #: Serialised state as of the last committed edit.
         self._snapshot = ""
 
+        self.current_theme = get_theme()
+        icons.set_theme(self.current_theme)
         self._build_ui()
 
         self._instant_timer = QTimer(self)
@@ -77,6 +81,7 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         self.resize(1000, 720)
         self.setWindowIcon(icons.app_icon())
+        self.setStyleSheet(build_stylesheet(self.current_theme))
 
         toolbar = QToolBar("Main", self)
         toolbar.setMovable(False)
@@ -134,6 +139,18 @@ class MainWindow(QMainWindow):
         self.analysis_box.toggled.connect(self._toggle_analysis)
         toolbar.addWidget(self.analysis_box)
 
+        toolbar.addSeparator()
+
+        self.theme_combo = QComboBox(self)
+        self.theme_combo.setToolTip("Switch visual theme")
+        for key, theme in THEMES.items():
+            self.theme_combo.addItem(theme.name, key)
+        self.theme_combo.setCurrentIndex(
+            self.theme_combo.findData(self.current_theme.key)
+        )
+        self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        toolbar.addWidget(self.theme_combo)
+
         # -- central area ------------------------------------------------
         self.list_container = QWidget()
         self.list_layout = QVBoxLayout(self.list_container)
@@ -142,9 +159,10 @@ class MainWindow(QMainWindow):
         self.list_layout.addStretch(1)
 
         self.add_button = QToolButton(self)
-        self.add_button.setText("+  Add line")
+        self.add_button.setIcon(icons.add_icon())
+        self.add_button.setText(" Add line")
         self.add_button.setPopupMode(QToolButton.InstantPopup)
-        self.add_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.add_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self._build_add_menu()
 
         add_row = QWidget()
@@ -178,6 +196,21 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("", self)
         self.statusBar().addWidget(self.status_label, 1)
 
+    def _on_theme_changed(self) -> None:
+        key = self.theme_combo.currentData()
+        self.apply_theme(key)
+
+    def apply_theme(self, key: str) -> None:
+        theme = get_theme(key)
+        self.current_theme = theme
+        icons.set_theme(theme)
+        self.setStyleSheet(build_stylesheet(theme))
+        self.analysis.set_theme(theme)
+        save_theme_preference(key)
+        self.add_button.setIcon(icons.add_icon())
+        if self.selected_index is not None and 0 <= self.selected_index < len(self.widgets):
+            self.widgets[self.selected_index].set_selected(True)
+
     def _build_add_menu(self) -> None:
         from PySide6.QtWidgets import QMenu
 
@@ -194,6 +227,8 @@ class MainWindow(QMainWindow):
     def load(self, path: str) -> None:
         if not os.path.isfile(path):
             self.path = path
+            if path:
+                self.config_dir = os.path.dirname(os.path.abspath(path))
             self.lines = [PreampLine(0.0)]
             self._reset_history()
             return
@@ -220,6 +255,7 @@ class MainWindow(QMainWindow):
                 return
 
         self.path = path
+        self.config_dir = os.path.dirname(os.path.abspath(path))
         self.lines = parse_config(text)
         self._reset_history()
 
@@ -236,6 +272,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             return
         self.path = None
+        self.config_dir = find_config_dir()
         self.lines = [PreampLine(0.0)]
         self._reset_history()
 
@@ -309,6 +346,9 @@ class MainWindow(QMainWindow):
         if not path:
             return False
         self.path = path
+        self.config_dir = os.path.dirname(os.path.abspath(path))
+        for widget in self.widgets:
+            widget.config_dir = self.config_dir
         return self.save()
 
     def _confirm_discard(self) -> bool:

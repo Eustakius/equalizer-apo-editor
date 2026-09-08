@@ -17,15 +17,12 @@ def _configure(app: QApplication) -> None:
     locale.setNumberOptions(QLocale.OmitGroupSeparator)
     QLocale.setDefault(locale)
 
-    # The stock editor is a light Qt widget application; keep the same look
-    # regardless of the Windows dark mode setting.
+    # Apply Fusion style with dark color scheme for native dialogs and menus
     available = {name.lower(): name for name in QStyleFactory.keys()}
-    for style in ("windowsvista", "windows", "fusion"):
-        if style in available:
-            app.setStyle(available[style])
-            break
+    if "fusion" in available:
+        app.setStyle(available["fusion"])
     try:
-        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+        app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
     except AttributeError:
         pass
 

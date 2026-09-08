@@ -1,0 +1,22 @@
+# Lenovo Nahimic - Balanced
+# Universal voicing replicating the Lenovo Nahimic Balanced profile:
+# 32Hz +3, 64Hz +5, 125Hz +4, 250Hz +1, 500Hz -1, 1kHz 0, 2kHz +2, 4kHz +3, 8kHz +4, 16kHz +2
+# Enhancements: Bass +6 dB, Treble +2 dB, Voice +1 dB.
+#
+# Stack it after a device correction with an Include line, e.g.
+#   Include: Presets\MyHeadphone.txt
+# then the filters below.
+
+Preamp: -9.5 dB
+Filter 1: ON LSC Fc 50 Hz Gain 6 dB Q 0.7
+Filter 2: ON PK Fc 32 Hz Gain 3 dB Q 1.2
+Filter 3: ON PK Fc 64 Hz Gain 5 dB Q 1.4
+Filter 4: ON PK Fc 125 Hz Gain 4 dB Q 1.4
+Filter 5: ON PK Fc 250 Hz Gain 1 dB Q 1.4
+Filter 6: ON PK Fc 500 Hz Gain -1 dB Q 1.4
+Filter 7: ON PK Fc 2000 Hz Gain 2 dB Q 1.4
+Filter 8: ON PK Fc 2600 Hz Gain 1 dB Q 1.2
+Filter 9: ON PK Fc 4000 Hz Gain 3 dB Q 1.4
+Filter 10: ON PK Fc 8000 Hz Gain 4 dB Q 1.4
+Filter 11: ON HSC Fc 10000 Hz Gain 2 dB Q 0.7
+Filter 12: ON PK Fc 16000 Hz Gain 2 dB Q 1.4

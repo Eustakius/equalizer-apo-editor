@@ -31,3 +31,6 @@ peace.ini
 *.log
 qtlog.txt
 output.txt
+
+# Generated UI theme assets
+apoeditor/ui/assets/

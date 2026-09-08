@@ -30,8 +30,14 @@ _GRID = [
 ]
 
 _CURVE_COLOURS = [
-    QColor("#c00000"), QColor("#0060c0"), QColor("#008000"), QColor("#a000a0"),
-    QColor("#c07000"), QColor("#008080"), QColor("#808000"), QColor("#606060"),
+    QColor("#38bdf8"),  # Electric Cyan/Blue (Ch 1)
+    QColor("#34d399"),  # Emerald Green (Ch 2)
+    QColor("#f59e0b"),  # Amber (Ch 3)
+    QColor("#a855f7"),  # Purple (Ch 4)
+    QColor("#ec4899"),  # Pink (Ch 5)
+    QColor("#06b6d4"),  # Cyan (Ch 6)
+    QColor("#f43f5e"),  # Rose (Ch 7)
+    QColor("#94a3b8"),  # Cool Gray (Ch 8)
 ]
 
 
@@ -48,6 +54,9 @@ class ResponseGraph(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setAutoFillBackground(True)
 
+        from .theme import get_theme
+        self.theme = get_theme()
+
         self.freqs = analysis.log_frequencies()
         self.curves: dict[str, list[float]] = {}
         self.mode = MAGNITUDE
@@ -55,6 +64,10 @@ class ResponseGraph(QWidget):
         self._margin_bottom = 22
         self._margin_top = 8
         self._margin_right = 10
+
+    def set_theme(self, theme):
+        self.theme = theme
+        self.update()
 
     def set_curves(self, curves: dict[str, list[float]], freqs, mode: str):
         self.curves = curves
@@ -110,15 +123,17 @@ class ResponseGraph(QWidget):
         rect = self._plot_rect()
         low, high, step = self._value_range()
 
-        painter.fillRect(self.rect(), QColor("#ffffff"))
-        painter.fillRect(rect, QColor("#fbfbfb"))
+        painter.fillRect(self.rect(), QColor(self.theme.plot_bg))
+        painter.fillRect(rect, QColor(self.theme.plot_rect))
 
-        font = QFont(self.font())
+        font = QFont("Consolas")
+        font.setStyleHint(QFont.Monospace)
         font.setPointSizeF(7.5)
         painter.setFont(font)
 
-        minor_pen = QPen(QColor("#e4e4e4"), 1)
-        major_pen = QPen(QColor("#c8c8c8"), 1)
+        minor_pen = QPen(QColor(self.theme.plot_minor_grid), 1)
+        major_pen = QPen(QColor(self.theme.plot_major_grid), 1)
+        zero_pen = QPen(QColor(self.theme.plot_zero_line), 1.2, Qt.SolidLine)
 
         # Vertical (frequency) grid.
         for freq in _GRID:
@@ -129,9 +144,9 @@ class ResponseGraph(QWidget):
             painter.setPen(major_pen if labelled else minor_pen)
             painter.drawLine(QPointF(x, rect.top()), QPointF(x, rect.bottom()))
             if labelled:
-                painter.setPen(QColor("#404040"))
+                painter.setPen(QColor(self.theme.text_muted))
                 painter.drawText(
-                    QRectF(x - 20, rect.bottom() + 2, 40, 16),
+                    QRectF(x - 20, rect.bottom() + 3, 40, 16),
                     Qt.AlignHCenter | Qt.AlignTop,
                     _format_frequency(freq),
                 )
@@ -141,20 +156,22 @@ class ResponseGraph(QWidget):
         for i in range(steps + 1):
             value = low + i * step
             y = self._y_for(value, low, high, rect)
-            painter.setPen(major_pen if abs(value) < 1e-9 else minor_pen)
+            is_zero = abs(value) < 1e-9
+            painter.setPen(zero_pen if is_zero else (major_pen if i % 2 == 0 else minor_pen))
             painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
-            painter.setPen(QColor("#404040"))
+            painter.setPen(QColor(self.theme.text_secondary if is_zero else self.theme.text_muted))
             text = f"{value:g}"
             painter.drawText(
-                QRectF(0, y - 8, self._margin_left - 4, 16),
+                QRectF(0, y - 8, self._margin_left - 5, 16),
                 Qt.AlignRight | Qt.AlignVCenter,
                 text,
             )
 
-        painter.setPen(QPen(QColor("#909090"), 1))
+        painter.setPen(QPen(QColor(self.theme.border_muted), 1))
         painter.drawRect(rect)
 
         # Curves. Identical channels are drawn once so a stereo config looks clean.
+        colors = [QColor(c) for c in self.theme.curve_colors] or _CURVE_COLOURS
         painter.setClipRect(rect)
         drawn: list[list[float]] = []
         for index, (name, values) in enumerate(self.curves.items()):
@@ -174,14 +191,14 @@ class ResponseGraph(QWidget):
                     path.moveTo(point)
                 else:
                     path.lineTo(point)
-            painter.setPen(QPen(_CURVE_COLOURS[index % len(_CURVE_COLOURS)], 1.6))
+            painter.setPen(QPen(colors[index % len(colors)], 1.8))
             painter.drawPath(path)
         painter.setClipping(False)
 
         unit = {MAGNITUDE: "dB", PHASE: "°", GROUP_DELAY: "ms"}[self.mode]
-        painter.setPen(QColor("#606060"))
+        painter.setPen(QColor(self.theme.text_muted))
         painter.drawText(
-            QRectF(rect.left() + 4, rect.top() + 2, 200, 14),
+            QRectF(rect.left() + 6, rect.top() + 4, 200, 14),
             Qt.AlignLeft | Qt.AlignTop,
             f"{self.mode} ({unit})",
         )
@@ -241,6 +258,9 @@ class AnalysisPanel(QWidget):
         layout.addWidget(self.graph, 1)
 
         self._selected_index: int | None = None
+
+    def set_theme(self, theme) -> None:
+        self.graph.set_theme(theme)
 
     def set_lines(self, lines: list, selected_index: int | None = None) -> None:
         self._lines = lines

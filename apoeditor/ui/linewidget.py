@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import os
+
 from ..config.model import (
     COEFFS,
     COMBO,
@@ -33,6 +35,7 @@ from ..config.model import (
     fmt_num,
 )
 from ..config.parser import parse_number
+from ..paths import find_config_dir
 from .graphiceqdialog import GraphicEqDialog
 
 
@@ -47,7 +50,7 @@ class LineWidget(QFrame):
     def __init__(self, line: ConfigLine, config_dir: str = "", parent=None) -> None:
         super().__init__(parent)
         self.line = line
-        self.config_dir = config_dir
+        self.config_dir = config_dir or find_config_dir()
         self._updating = False
 
         self.setFrameShape(QFrame.StyledPanel)
@@ -171,7 +174,9 @@ class LineWidget(QFrame):
             edit.textEdited.connect(lambda text, n=name: self._set(n, text))
             browse = QToolButton(self)
             browse.setText("...")
-            browse.clicked.connect(lambda: self._browse(edit, name))
+            browse.clicked.connect(
+                lambda _checked=False, e=edit, n=name: self._browse(e, n)
+            )
             return [edit, browse]
 
         if spec.kind == COEFFS:
@@ -234,21 +239,41 @@ class LineWidget(QFrame):
             if name == "path" and self.line.key == "convolution"
             else "Configuration files (*.txt);;All files (*.*)"
         )
+        start_dir = self.config_dir or ""
+        current_val = edit.text().strip()
+        if current_val:
+            cand = (
+                current_val
+                if os.path.isabs(current_val)
+                else os.path.join(self.config_dir, current_val)
+            )
+            if os.path.isfile(cand):
+                start_dir = os.path.dirname(cand)
+            elif os.path.isdir(cand):
+                start_dir = cand
+        if not start_dir or not os.path.isdir(start_dir):
+            if self.line.key == "convolution" and self.config_dir:
+                conv_dir = os.path.normpath(
+                    os.path.join(self.config_dir, "..", "Convolution")
+                )
+                if os.path.isdir(conv_dir):
+                    start_dir = conv_dir
+            if not start_dir or not os.path.isdir(start_dir):
+                start_dir = self.config_dir
+
         path, _ = QFileDialog.getOpenFileName(
-            self, "Select file", self.config_dir, filters
+            self, "Select file", start_dir, filters
         )
         if not path:
             return
-        # Paths inside the config directory are stored relative, as APO expects.
-        import os
 
+        # Paths on the same drive are stored relative to config_dir, as APO expects.
         if self.config_dir:
             try:
-                relative = os.path.relpath(path, self.config_dir)
-                if not relative.startswith(".."):
-                    path = relative
+                path = os.path.relpath(path, self.config_dir)
             except ValueError:
                 pass
+
         edit.setText(path)
         self._set(name, path)
 
@@ -286,8 +311,10 @@ class LineWidget(QFrame):
         super().mousePressEvent(event)
 
     def set_selected(self, is_selected: bool) -> None:
+        from .theme import get_theme
+        theme = get_theme()
         self.setStyleSheet(
-            "LineWidget { background: #dceaf7; border: 1px solid #7aa7d0; }"
+            f"LineWidget {{ background-color: {theme.bg_row_selected}; border: 1px solid {theme.border_hover}; border-left: 3px solid {theme.accent}; border-radius: 5px; }}"
             if is_selected
             else ""
         )
