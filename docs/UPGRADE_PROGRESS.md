@@ -1,0 +1,34 @@
+# Upgrade progress
+
+Plan: `C:\Users\A S U S\.claude\plans\quiet-cooking-panda.md`. Branch `feat/upgrade`, one commit per phase.
+Read this file first when resuming.
+
+## State
+- [x] Phase 0 — device-selector WIP committed (`daae99c`)
+- [x] Phase 1 — core modules: `dsp/analysis.py` (Copy, Include, If, section cache, auto preamp),
+  `dsp/convolution.py`, `autoeq.py`, `formats/`, `backup.py`, `health.py`, `settings.py`,
+  `paths.resource_path/registry_values`; tests `test_chain`, `test_ir_response`, `test_formats`
+- [ ] Phase 2 — UI shell redesign
+- [ ] Phase 3 — interactive graph
+- [ ] Phase 4 — workflow features
+- [ ] Phase 5 — Health page
+- [ ] Phase 6 — Pro extra
+- [ ] Phase 7 — CI, packaging, README (CI + packaging proposed as a separate session)
+
+APOM receiver runs in its own session in `D:\APOM`.
+
+## Settled decisions
+- Heavy features (analyzer, measurement) are an optional Pro extra; lean build stays ~60 MB.
+- No code signing; CI signing step only runs when a `SIGNING_CERT` secret exists.
+- `Copy:` analysis assumes the same test signal on every input channel; missing source channels are silent.
+- `If:` expressions are evaluated with `sampleRate` and `channelCount` only; anything else counts as
+  undetermined, the first undetermined branch is taken and a note is reported.
+- Convolution IRs: own RIFF reader (PCM 16/24/32, float 32/64), pure-Python radix-2 FFT, IR capped
+  at 2^18 samples, evaluated at the IR's own sample rate, cached by (path, mtime).
+- Peace import: codes 14 = LSC, 15 = HSC (from Peace's own preset descriptions); other codes are
+  skipped with a warning. Missing code = peaking.
+- `ApoEditor.spec` excludes `http`, `email`, `html` and the OpenSSL DLLs. The LAN share and update
+  check need those re-included (Phase 4 / 7).
+
+## Next steps
+See unchecked phases above.

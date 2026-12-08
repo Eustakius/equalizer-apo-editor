@@ -67,7 +67,8 @@ a = Analysis(
     ["run.py"],
     pathex=[],
     binaries=[],
-    datas=[],
+    # Voicings for the AutoEQ page, found through apoeditor.paths.resource_path.
+    datas=[("presets", "presets")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

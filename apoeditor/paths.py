@@ -3,6 +3,48 @@
 from __future__ import annotations
 
 import os
+import sys
+
+
+def resource_path(*parts: str) -> str:
+    """Path to a bundled data file (presets/, targets/).
+
+    In the PyInstaller build data lives next to the bundled modules
+    (`sys._MEIPASS`); from a source checkout it is the repository root.
+    """
+    base = getattr(sys, "_MEIPASS", None)
+    if base is None:
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *parts)
+
+
+def registry_values() -> dict[str, str]:
+    """InstallPath / ConfigPath as Equalizer APO's installer recorded them.
+
+    Values are returned even when they point at missing folders: a stale
+    path after a renamed install is exactly what the health check reports.
+    """
+    try:
+        import winreg
+    except ImportError:
+        return {}
+    values: dict[str, str] = {}
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        for access in (winreg.KEY_READ, winreg.KEY_READ | winreg.KEY_WOW64_64KEY):
+            try:
+                with winreg.OpenKey(hive, r"SOFTWARE\EqualizerAPO", 0, access) as key:
+                    for name in ("InstallPath", "ConfigPath"):
+                        if name in values:
+                            continue
+                        try:
+                            value, _ = winreg.QueryValueEx(key, name)
+                        except OSError:
+                            continue
+                        if value:
+                            values[name] = str(value)
+            except OSError:
+                continue
+    return values
 
 
 def _from_registry() -> str | None:
