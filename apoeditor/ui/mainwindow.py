@@ -27,8 +27,19 @@ from PySide6.QtWidgets import (
 )
 
 from .. import settings
-from ..config.model import LINE_TYPES, LINE_TYPES_BY_KEY, BlankLine, ConfigLine, DeviceLine, PreampLine
+from ..config.model import (
+    FILTER_TYPES,
+    LINE_TYPES,
+    LINE_TYPES_BY_KEY,
+    BlankLine,
+    ConfigLine,
+    DeviceLine,
+    FilterLine,
+    PreampLine,
+)
 from ..config.parser import parse_config, renumber_filters, serialize_config
+from ..dsp import analysis as dsp_analysis
+from ..dsp import curves
 from ..paths import default_config_path, find_config_dir
 from . import icons
 from .analysispanel import AnalysisPanel
@@ -136,6 +147,23 @@ class MainWindow(QMainWindow):
             "Install Equalizer APO on audio devices",
         )
         self.quit_action = a("E&xit", self.close, "Ctrl+Q")
+        self.auto_preamp_action = a(
+            "&Auto preamp", self.auto_preamp, "Ctrl+Shift+P", None,
+            "Set the preamp so the chain peaks just below 0 dB",
+        )
+        self.snapshot_action = a(
+            "&Snapshot curve for comparison", self.snapshot_curve, "Ctrl+Shift+A", None,
+            "Freeze the current curve as an overlay (A/B)",
+        )
+        self.overlay_curve_action = a(
+            "Overlay &measurement or target...", self.overlay_curve_file, None, None,
+            "Overlay a frequency-response CSV/TXT (REW, AutoEQ, Squiglink)",
+        )
+        self.overlay_preset_action = a(
+            "Overlay a &preset...", self.overlay_preset_file, None, None,
+            "Overlay another configuration's response",
+        )
+        self.clear_overlays_action = a("&Clear comparison", self._clear_overlays)
 
         self._build_menus()
         self._build_topbar()
@@ -184,6 +212,10 @@ class MainWindow(QMainWindow):
         view = bar.addMenu("&View")
         view.addAction(self.graph_action)
         view.addAction(self.palette_action)
+        compare = view.addMenu("&Compare")
+        for action in (self.snapshot_action, self.overlay_curve_action,
+                       self.overlay_preset_action, self.clear_overlays_action):
+            compare.addAction(action)
         theme_menu = view.addMenu("&Theme")
         group = QActionGroup(self)
         for key, theme in THEMES.items():
@@ -195,6 +227,8 @@ class MainWindow(QMainWindow):
         self.view_menu = view
 
         tools = bar.addMenu("&Tools")
+        tools.addAction(self.auto_preamp_action)
+        tools.addSeparator()
         tools.addAction(self.devices_action)
         self.tools_menu = tools
 
@@ -244,6 +278,12 @@ class MainWindow(QMainWindow):
         self.peak_label.setToolTip("Highest gain of the whole chain. Above 0 dB, loud audio clips.")
         bar.addWidget(self.peak_label)
 
+        auto_button = QToolButton(self)
+        auto_button.setDefaultAction(self.auto_preamp_action)
+        auto_button.setText("Auto preamp")
+        auto_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        bar.addWidget(auto_button)
+
         palette_button = QToolButton(self)
         palette_button.setDefaultAction(self.palette_action)
         bar.addWidget(palette_button)
@@ -251,6 +291,25 @@ class MainWindow(QMainWindow):
     def _build_editor_page(self) -> QWidget:
         self.analysis = AnalysisPanel(self)
         self.analysis.peakChanged.connect(self._on_peak)
+        self.analysis.nodeSelected.connect(self._select_row)
+        self.analysis.nodeDragged.connect(self._on_node_dragged)
+        self.analysis.nodeReleased.connect(self._on_node_released)
+        self.analysis.nodeWheel.connect(self._on_node_wheel)
+        self.analysis.nodeMenu.connect(self._on_node_menu)
+        self.analysis.addRequested.connect(self._on_add_requested)
+        for action in (self.snapshot_action, self.overlay_curve_action,
+                       self.overlay_preset_action, self.clear_overlays_action):
+            self.analysis.overlay_menu.addAction(action)
+        self.analysis.overlay_menu.addSeparator()
+
+        self._wheel_timer = QTimer(self)
+        self._wheel_timer.setSingleShot(True)
+        self._wheel_timer.setInterval(400)
+        self._wheel_timer.timeout.connect(self._finish_live_edit)
+        self._live_timer = QTimer(self)
+        self._live_timer.setSingleShot(True)
+        self._live_timer.setInterval(120)
+        self._live_timer.timeout.connect(self._write_live)
 
         self.chain_model = ChainModel(self)
         self.chain_model.moveRequested.connect(self._move_rows)
@@ -629,6 +688,9 @@ class MainWindow(QMainWindow):
             after_row = self.selected_index if self.selected_index is not None else len(self.lines) - 1
         insert_at = min(after_row + 1, len(self.lines))
         self.lines.insert(insert_at, line)
+        if isinstance(line, FilterLine):
+            # Number it now (not only on save) so its node and badge are right.
+            renumber_filters(self.lines)
         self.selected_index = insert_at
         self._rebuild_list()
         self._commit()
@@ -801,6 +863,166 @@ class MainWindow(QMainWindow):
     def _update_counts(self) -> None:
         filters = sum(1 for line in self.lines if line.key == "filter" and line.enabled)
         self.count_label.setText(f"{len(self.lines)} lines · {filters} active filters")
+
+    # ------------------------------------------------------------------
+    # Graph editing
+    # ------------------------------------------------------------------
+    def _select_row(self, row: int) -> None:
+        self.chain_view.select_source_row(row)
+
+    def _filter_at(self, row: int) -> FilterLine | None:
+        if 0 <= row < len(self.lines) and isinstance(self.lines[row], FilterLine):
+            return self.lines[row]
+        return None
+
+    def _on_node_dragged(self, row: int, fc: float, gain: float) -> None:
+        line = self._filter_at(row)
+        if line is None:
+            return
+        line.fc = round(fc, 1) if fc < 1000 else float(round(fc))
+        if line.uses_gain:
+            line.gain = round(gain, 1)
+        self._live_edit(row)
+
+    def _on_node_released(self, row: int) -> None:
+        self._finish_live_edit()
+
+    def _on_node_wheel(self, row: int, steps: int) -> None:
+        line = self._filter_at(row)
+        if line is None or not line.uses_q:
+            return
+        if line.bw_oct is not None:
+            line.bw_oct = round(min(max(line.bw_oct * 1.12 ** -steps, 0.01), 20.0), 2)
+        else:
+            line.q = round(min(max(line.q * 1.12 ** steps, 0.05), 30.0), 2)
+        self._live_edit(row)
+        self._wheel_timer.start()
+
+    def _live_edit(self, row: int) -> None:
+        """A graph gesture changed a line: redraw now, commit when it ends."""
+        self.chain_model.refresh_row(row)
+        self._refresh_analysis()
+        if self.instant_action.isChecked() and self.path:
+            self._live_timer.start()
+
+    def _finish_live_edit(self) -> None:
+        self._live_timer.stop()
+        self.inspector.refresh()
+        self._commit()
+
+    def _write_live(self) -> None:
+        """Write mid-gesture so the change is audible while dragging.
+
+        Unlike save(), this leaves the undo snapshot alone: the gesture
+        becomes one undo step when it ends.
+        """
+        if not self.path:
+            return
+        try:
+            with open(self.path, "w", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(serialize_config(self.lines))
+        except OSError:
+            pass
+
+    def _on_add_requested(self, fc: float, gain: float) -> None:
+        fc = round(fc, 1) if fc < 1000 else float(round(fc))
+        self._insert(FilterLine(1, "PK", fc, round(gain, 1), 1.0))
+
+    def _on_node_menu(self, row: int, position) -> None:
+        line = self._filter_at(row)
+        if line is None:
+            return
+        menu = QMenu(self)
+        types = menu.addMenu("Type")
+        for code in ("PK", "LSC", "HSC", "LS", "HS", "LP", "HP", "LPQ", "HPQ", "BP", "NO", "AP"):
+            action = types.addAction(f"{FILTER_TYPES[code][0]}  ({code})")
+            action.setCheckable(True)
+            action.setChecked(line.filter_type == code)
+            action.triggered.connect(lambda _c=False, c=code: self._set_filter_type(row, c))
+        menu.addAction("Enable / disable").triggered.connect(lambda: self._toggle_row(row))
+        menu.addAction("Duplicate").triggered.connect(
+            lambda: self._chain_command("duplicate", row))
+        menu.addSeparator()
+        menu.addAction("Remove").triggered.connect(lambda: self._chain_command("remove", row))
+        menu.exec(position)
+
+    def _set_filter_type(self, row: int, code: str) -> None:
+        line = self._filter_at(row)
+        if line is None:
+            return
+        line.filter_type = code
+        self.chain_model.refresh_row(row)
+        self.inspector.refresh()
+        self._commit()
+
+    def auto_preamp(self) -> None:
+        preamp, peak = dsp_analysis.auto_preamp(
+            self.lines, fs=self.analysis.rate, channels=self.analysis.channels,
+            base_dir=self.config_dir,
+        )
+        preamp = round(preamp, 1)
+        existing = [line for line in self.lines if isinstance(line, PreampLine) and line.enabled]
+        if existing:
+            existing[0].gain = preamp
+            for extra in existing[1:]:
+                extra.gain = 0.0
+            row = self.lines.index(existing[0])
+            self.chain_model.refresh_row(row)
+            if row == self.selected_index:
+                self.inspector.refresh()
+            self._commit()
+        else:
+            self.lines.insert(0, PreampLine(preamp))
+            if self.selected_index is not None:
+                self.selected_index += 1
+            self._rebuild_list()
+            self._commit()
+        self.statusBar().showMessage(
+            f"Preamp set to {preamp:+.1f} dB (chain peak {peak:+.1f} dB without it)", 6000
+        )
+
+    # -- comparison overlays -------------------------------------------
+    def snapshot_curve(self) -> None:
+        count = len(self.analysis._overlay_sources)
+        self.analysis.add_snapshot(f"Snapshot {chr(ord('A') + count % 26)}")
+
+    def overlay_curve_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Overlay a measurement or target curve", self.config_dir,
+            "Curves (*.csv *.txt *.frd);;All files (*.*)",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
+                points = curves.parse_curve(handle.read())
+        except OSError as error:
+            QMessageBox.critical(self, "Overlay", f"Could not read it:\n{error}")
+            return
+        if len(points) < 2:
+            QMessageBox.warning(self, "Overlay", "No frequency/dB pairs found in that file.")
+            return
+        self.analysis.add_curve(os.path.splitext(os.path.basename(path))[0], points)
+
+    def overlay_preset_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Overlay a preset", self.presets_dir(),
+            "Configuration files (*.txt);;All files (*.*)",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
+                lines = parse_config(handle.read())
+        except OSError as error:
+            QMessageBox.critical(self, "Overlay", f"Could not read it:\n{error}")
+            return
+        self.analysis.add_config_overlay(
+            os.path.splitext(os.path.basename(path))[0], lines, os.path.dirname(path)
+        )
+
+    def _clear_overlays(self) -> None:
+        self.analysis.clear_overlays()
 
     # ------------------------------------------------------------------
     # Command palette

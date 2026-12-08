@@ -9,7 +9,7 @@ Read this file first when resuming.
   `dsp/convolution.py`, `autoeq.py`, `formats/`, `backup.py`, `health.py`, `settings.py`,
   `paths.resource_path/registry_values`; tests `test_chain`, `test_ir_response`, `test_formats`
 - [x] Phase 2 — UI shell redesign: menu bar + slim top bar, sidebar (`ui/shell.py`), virtualized chain (`ui/chain.py`), inspector (LineWidget form mode), command palette (Ctrl+K), peak meter; test `test_gui_chain`
-- [ ] Phase 3 — interactive graph
+- [x] Phase 3 — interactive graph: nodes (drag Fc/gain, wheel Q, double-click add, right-click type), contribution shading, clip zone, hover readout, range lock, Compare overlays (snapshot, CSV via `dsp/curves.py`, preset), Auto preamp; live writes mid-drag without an undo step; test `test_gui_graph`. No bundled Harman target: no real data available, overlays come from user files
 - [ ] Phase 4 — workflow features
 - [ ] Phase 5 — Health page
 - [ ] Phase 6 — Pro extra
