@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Eustakius.ApoEditor
+PackageVersion: 2.0.0
+PackageLocale: en-US
+Publisher: Eustakius
+PublisherUrl: https://github.com/Eustakius
+PackageName: Configuration Editor for Equalizer APO
+PackageUrl: https://github.com/Eustakius/equalizer-apo-editor
+License: MIT
+LicenseUrl: https://github.com/Eustakius/equalizer-apo-editor/blob/master/LICENSE
+ShortDescription: A replacement configuration editor for Equalizer APO with an interactive EQ graph.
+Description: |-
+  Edits Equalizer APO's config.txt with an interactive frequency-response graph,
+  AutoEQ headphone corrections, presets, bypass, per-device profiles and a
+  health check. Requires Equalizer APO, which it does not bundle.
+Tags:
+  - audio
+  - equalizer
+  - equalizer-apo
+  - eq
+  - autoeq
+ReleaseNotesUrl: https://github.com/Eustakius/equalizer-apo-editor/releases/tag/v2.0.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

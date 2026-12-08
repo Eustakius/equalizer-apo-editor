@@ -108,6 +108,7 @@ class MainWindow(QMainWindow):
         self.load(path or default_config_path())
         self.tray = TrayController(self)
         QTimer.singleShot(1500, self.health_page.run)
+        QTimer.singleShot(4000, lambda: self.check_for_updates(automatic=True))
 
     # ------------------------------------------------------------------
     # UI construction
@@ -310,6 +311,10 @@ class MainWindow(QMainWindow):
         self.help_menu = bar.addMenu("&Help")
         self.help_menu.addAction(self.reference_action)
         self.help_menu.addAction("Pro features...").triggered.connect(self._about_pro)
+        self.help_menu.addSeparator()
+        self.help_menu.addAction("Check for updates").triggered.connect(
+            lambda: self.check_for_updates(automatic=False))
+        self.help_menu.addAction("About").triggered.connect(self._about)
 
     def _fill_add_menu(self, menu: QMenu) -> None:
         for cls in LINE_TYPES:
@@ -1351,6 +1356,58 @@ class MainWindow(QMainWindow):
                 "These hotkeys could not be registered (another program may own them):\n\n"
                 + "\n".join(self.tray.hotkeys.failed),
             )
+
+    def check_for_updates(self, automatic: bool) -> None:
+        """Ask GitHub for the latest release, off the UI thread.
+
+        Automatic checks only run when enabled in Preferences, at most daily.
+        """
+        import threading
+        import time
+
+        from .. import update
+
+        if automatic and not (settings.update_check_enabled()
+                              and update.due(settings.last_update_check())):
+            return
+        settings.set_last_update_check(time.time())
+
+        def work() -> None:
+            self._update_result = update.fetch_latest()
+            QTimer.singleShot(0, self, lambda: self._show_update(automatic))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_update(self, automatic: bool) -> None:
+        from .. import __version__, update
+
+        result = getattr(self, "_update_result", None)
+        if result is None:
+            if not automatic:
+                QMessageBox.information(self, "Updates", "Could not reach GitHub.")
+            return
+        tag, url = result
+        if update.is_newer(tag):
+            answer = QMessageBox.question(
+                self, "Update available",
+                f"Version {tag} is available (you have {__version__}). Open the download page?",
+            )
+            if answer == QMessageBox.Yes:
+                self._open_url(url)
+        elif not automatic:
+            QMessageBox.information(self, "Updates", f"You have the latest version ({__version__}).")
+
+    def _about(self) -> None:
+        from .. import __version__
+
+        QMessageBox.about(
+            self, "About",
+            f"<b>Configuration Editor for Equalizer APO</b> {__version__}<br><br>"
+            "An independent editor; Equalizer APO is by jthedering (GPLv2).<br>"
+            "Headphone corrections come from AutoEQ and OPRA via Peace.<br>"
+            "Filter maths follows Robert Bristow-Johnson's Audio EQ Cookbook.<br><br>"
+            "MIT licensed.",
+        )
 
     def _about_pro(self) -> None:
         from .. import pro

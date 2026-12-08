@@ -77,6 +77,17 @@ def set_update_check_enabled(enabled: bool) -> None:
     set("updates/check", enabled)
 
 
+def last_update_check() -> float:
+    try:
+        return float(get("updates/last", 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def set_last_update_check(timestamp: float) -> None:
+    set("updates/last", timestamp)
+
+
 def hotkeys() -> dict[str, str]:
     """Global hotkeys, action -> key sequence text (empty = disabled)."""
     defaults = {"bypass": "Ctrl+Alt+B", "next-preset": "", "show": ""}

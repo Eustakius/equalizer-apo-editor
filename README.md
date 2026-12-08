@@ -1,11 +1,12 @@
 # Configuration Editor for Equalizer APO
 
-A drop-in replacement for Equalizer APO's `Editor.exe`, for machines where the
-stock editor crashes on startup.
+A replacement for Equalizer APO's `Editor.exe`: an interactive EQ graph,
+headphone corrections, presets and per-device profiles, built for machines
+where the stock editor crashes on startup and useful everywhere else.
 
 ![The editor](docs/screenshot.png)
 
-Built with Python and PySide6 — the same Qt toolkit the stock editor uses — so
+Built with Python and PySide6, the same Qt toolkit the stock editor uses, so
 it behaves like a native Windows application rather than an approximation.
 
 ## Why this exists
@@ -17,19 +18,26 @@ with correct registry paths, so it is not a configuration problem and a
 reinstall does not fix it.
 
 Equalizer APO's audio engine is entirely independent of its editor: the driver
-just reads `config.txt`. So a broken editor does not stop you equalising — it
-only stops you editing comfortably. This replaces that one piece.
+just reads `config.txt`. So a broken editor does not stop you equalising; it
+only stops you editing comfortably. This replaces that one piece, and then goes
+further than the original.
 
 ## Installing
 
-### Standalone build — no Python needed
+### Standalone build (no Python needed)
 
-Download `ApoEditor-win64.zip` from the
-[latest release](https://github.com/Eustakius/equalizer-apo-editor/releases/latest),
-extract it anywhere, and run `ApoEditor.exe`.
+Download from the
+[latest release](https://github.com/Eustakius/equalizer-apo-editor/releases/latest):
 
-It is unsigned, so SmartScreen will warn on first run — **More info → Run
-anyway**. About 60 MB extracted.
+| Download | Size | For |
+|---|---|---|
+| `ApoEditor-win64.zip` | ~70 MB | Everything except the Measure page |
+| `ApoEditorPro-win64.zip` | ~100 MB | Adds the live analyzer and microphone measurement |
+
+Extract it anywhere and run `ApoEditor.exe` (or `ApoEditorPro.exe`). It is
+unsigned, so SmartScreen warns on first run: **More info → Run anyway**.
+`SHA256SUMS.txt` on the release page lists the checksums. winget and Scoop
+manifests are in [`packaging/`](packaging/README.md).
 
 ### From source
 
@@ -42,49 +50,102 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-Then run `ConfigurationEditor.bat`, or:
+For the Pro features, install `requirements-pro.txt` instead (it adds numpy
+and soundcard). Then run `ConfigurationEditor.bat`, or:
 
 ```bat
 .venv\Scripts\pythonw run.py [path\to\config.txt]
 ```
 
-PySide6 is the only dependency — the response maths is pure Python.
+`Install.bat` does the venv, the standalone build and a desktop shortcut from
+a menu.
 
 ### Building the standalone yourself
 
 ```bat
 .venv\Scripts\python -m pip install pyinstaller
 .venv\Scripts\python -m PyInstaller --noconfirm --clean ApoEditor.spec
+.venv\Scripts\python -m PyInstaller --noconfirm --clean ApoEditorPro.spec
 ```
 
 `ApoEditor.spec` strips the Qt modules this application never touches (QML,
 Quick, WebEngine, Pdf, Network, and the ~20 MB `opengl32sw.dll` software
-OpenGL fallback), which takes the build from roughly 150 MB to about 60 MB.
+OpenGL fallback), which takes the build from roughly 150 MB to about 70 MB.
+`ApoEditorPro.spec` runs the same recipe with numpy and soundcard kept.
 
-With no argument it opens the `config.txt` of your Equalizer APO installation,
-located via the `HKLM\SOFTWARE\EqualizerAPO` registry key.
+With no argument the editor opens the `config.txt` of your Equalizer APO
+installation, located via the `HKLM\SOFTWARE\EqualizerAPO` registry key.
 
 This project does **not** bundle Equalizer APO. Get it from the official
 release page: <https://sourceforge.net/projects/equalizerapo/files/>
 
 ## Features
 
-- **Every directive in the configuration reference** — `Preamp`, `Filter` (all
+### Editor
+
+- **Interactive graph.** Every filter is a node: drag it for frequency and gain,
+  scroll over it for Q (Shift for fine steps), right-click for its type,
+  double-click empty space to add a peaking filter. In instant mode the file
+  is written while you drag, so you hear the change; the whole drag is one
+  undo step.
+- **The selected line's own curve** is shaded under the total, the zone above
+  0 dB is tinted as the clipping zone, and a hover readout shows frequency and
+  level. Magnitude, phase and group delay, per channel, at any sample rate.
+- **Whole-chain analysis.** `Copy` is modelled as a channel mix, `Include` files
+  are followed, `If`/`ElseIf`/`Else` arms are chosen from the sample rate and
+  channel count, and `Convolution` impulse responses are read and transformed
+  in the background.
+- **Peak meter and Auto preamp** (`Ctrl+Shift+P`): the preamp is set from the
+  chain's measured peak so nothing clips.
+- **Compare**: snapshot the curve for A/B, or overlay a measurement or target
+  CSV (REW, AutoEQ, Squiglink exports) or another preset.
+- **Processing chain** as a compact list: nesting for Device/Channel/Stage/If
+  blocks, which collapse; search (`Ctrl+F`); drag to reorder; Space toggles a
+  line, Delete removes it, `Ctrl+Up/Down` moves it. The selected line is
+  edited in the inspector. Files of any length open, because rows are painted
+  rather than built from widgets.
+- **Every directive in the configuration reference**: `Preamp`, `Filter` (all
   types plus custom IIR coefficients), `GraphicEQ`, `Convolution`, `Copy`,
-  `Delay`, `Device`, `Channel`, `Stage`, `Include`, `If`/`ElseIf`/`Else`/`EndIf`,
-  `Eval`, and comments.
-- **Live analysis panel** — magnitude, phase and group delay on a log frequency
-  axis, per channel, at a selectable sample rate.
-- **Instant mode** — every change is written straight to the file, so Equalizer
-  APO applies it as you drag a value.
-- **Load preset** (`Ctrl+L`) — pulls a preset's contents into the file you are
-  editing, *keeping the current path*. Unlike Open, this means the preset lands
-  in `config.txt` and actually takes effect.
-- **Undo/redo**, line cut/copy/paste, reordering, and automatic filter
-  renumbering on save.
-- **Nothing is ever lost** — directives the parser does not recognise are kept
+  `Delay`, `Device`, `Channel`, `Stage`, `Include`,
+  `If`/`ElseIf`/`Else`/`EndIf`, `Eval`, and comments.
+- **Nothing is ever lost**: directives the parser does not recognise are kept
   verbatim, so saving a file from a newer Equalizer APO version cannot discard
   anything.
+- **Command palette** (`Ctrl+K`): every command, preset and headphone model.
+
+### Pages
+
+- **AutoEQ**: search the ~8,000 measured headphones Peace installs, preview the
+  correction, stack a voicing, apply it or save it as a preset.
+- **Library**: load presets, compare them on the graph, or add one as a layer
+  (an `Include` line), so a correction and a voicing switch on and off
+  independently.
+- **Devices**: install Equalizer APO on endpoints, and pick a preset per device:
+  the editor writes `Device:` blocks so the EQ follows your output.
+- **Health**: finds the silent failures (moved install folder, no device with
+  the APO, missing Include or IR files, a clipping chain) and says how to fix
+  each.
+- **Measure** (Pro): a live spectrum of whatever is playing, drawn behind the EQ
+  curve, and a log-sweep microphone measurement with automatic filter fitting
+  towards a flat or loaded target.
+
+### Safety nets and convenience
+
+- **Bypass** (`Ctrl+B`) swaps in a passthrough file for A/B listening and puts
+  your configuration back when you turn it off or close the editor.
+- **Backups** of the file on every open and before anything replaces it
+  (presets, imports, AutoEQ, bypass), 30 kept; File ▸ Restore backup.
+- **Reloads** when Peace or another program changes the file.
+- **Import** REW filter settings, Peace presets, Wavelet/AutoEQ GraphicEQ;
+  **export** to AutoEQ ParametricEQ, Wavelet GraphicEQ, or APO with Includes
+  inlined.
+- **Share to phone**: a read-only, token-protected link (and QR code with the
+  optional `qrcode` package) that the APOM Android app fetches the preset from
+  over Wi-Fi. It stops after 10 minutes.
+- **Tray icon and global hotkeys** (Preferences): switch presets and toggle
+  bypass from anywhere; optionally keep running in the tray.
+- **Update check**, off by default (Preferences): asks GitHub at most once a day
+  and only ever shows a notice.
 
 ## Notes from building this
 
@@ -100,28 +161,30 @@ Things that cost real time, documented so they cost you none:
   `L=L R=R` for that reason.
 - **A moved installation folder breaks everything silently.** Equalizer APO
   stores `InstallPath` and `ConfigPath` in the registry. Rename the folder and
-  the driver keeps reading a path that no longer exists — no error, no audio
+  the driver keeps reading a path that no longer exists: no error, no audio
   processing, and the stock editor crashes on startup. Reinstall rather than
   rename, and watch the installer's path field: it pre-fills from the stale
-  registry value.
-- **`LSC` and `HSC` take a Q, not a slope** — `Filter 1: ON LSC Fc 105 Hz
+  registry value. The Health page checks for this.
+- **`LSC` and `HSC` take a Q, not a slope**: `Filter 1: ON LSC Fc 105 Hz
   Gain -2.7 dB Q 0.7`. This is the form AutoEQ exports, so getting it wrong
   breaks the most common import path there is.
 - **Numbers always use `.` as the decimal separator**, regardless of Windows
   regional settings. The editor forces the C locale in its spin boxes so that
   what you see matches what is written to the file.
-- **Beware very large config files.** The AutoEQ databases shipped with Peace
-  live in `config\` and are millions of lines long. Any editor that builds a
-  widget per line will hang on them, so this one asks for confirmation above
-  2000 lines.
+- **Smooth spectra on power, not dB.** Averaging dB values across a band drags
+  a pure tone down by 20 dB; the analyzer sums band power instead, so a
+  full-scale sine reads 0 dBFS.
 
 ## Presets
 
 Two independent layers, which is the useful way to think about EQ:
 
-1. **A device correction** — measured, model-specific, makes your headphones
+1. **A device correction**: measured, model-specific, makes your headphones
    neutral.
-2. **A voicing** — a taste choice, device-independent, applied on top.
+2. **A voicing**: a taste choice, device-independent, applied on top.
+
+The AutoEQ page builds the first; the Library page stacks the second as a
+layer.
 
 ### Voicings
 
@@ -130,7 +193,7 @@ stacked after a correction.
 
 | Voicing | For |
 |---|---|
-| `Reference` | No colouration — the A/B baseline |
+| `Reference` | No colouration: the A/B baseline |
 | `Cinematic` | Film and TV: LFE weight, dialogue clear of the bass, ambience |
 | `Music - Warm` | Long listening without fatigue |
 | `Music - Balanced` | A light touch for already-neutral gear |
@@ -143,11 +206,9 @@ Every preamp is computed by running the chain through this project's analysis
 engine and cancelling the measured peak, so none of them can clip. Regenerate
 or edit them with `python tools/build_voicings.py`.
 
-### A correction for your own headphones
+### From the command line
 
-Peace ships compressed AutoEQ and OPRA databases in Equalizer APO's config
-directory — **8,200 measured models** on a typical install. `tools/autoeq_import.py`
-decodes them into normal APO presets:
+The AutoEQ page has a command-line twin:
 
 ```bat
 python tools\autoeq_import.py --search "hd 600"
@@ -155,23 +216,23 @@ python tools\autoeq_import.py --model "Sennheiser HD 600"
 python tools\autoeq_import.py --model "Sennheiser HD 600" --voicing Cinematic
 ```
 
-The last form merges both layers into one file and recomputes the preamp for the
-combined chain. Output goes to your `config\Presets\` folder by default.
-
-The recomputed preamp lands within 0.3 dB of the value AutoEQ itself publishes,
-which is a reasonable cross-check on the filter maths in `apoeditor/dsp/`.
+The last form merges both layers into one file and recomputes the preamp for
+the combined chain. Output goes to your `config\Presets\` folder by default.
+The recomputed preamp lands within 0.3 dB of the value AutoEQ itself
+publishes, which is a reasonable cross-check on the filter maths in
+`apoeditor/dsp/`.
 
 ### On "Harman" and "Dolby Atmos" presets
 
 The **Harman target** is a real, research-backed curve, and it is what the
-AutoEQ corrections above already target — there is nothing extra to enable.
+AutoEQ corrections above already target: there is nothing extra to enable. To
+see a target on the graph, load its CSV through Compare.
 
 **Atmos cannot be reproduced with an equaliser.** It is object-based spatial
 audio requiring a renderer that positions sources in three dimensions; an EQ
 only changes level per frequency and has no mechanism to place a sound above
 you. Any "Atmos preset" for a parametric EQ is marketing. The `Cinematic`
-voicing complements Atmos content but does not create it — for actual
-spatialisation you need Dolby Access or a similar renderer, alongside this.
+voicing complements Atmos content but does not create it.
 
 ### Examples
 
@@ -185,38 +246,49 @@ layers combined and then tuned by ear over several listening sessions.
 ```
 apoeditor/
   config/     line model, parser and serializer for the config grammar
-  dsp/        biquad coefficients and the response calculation
-  ui/         main window, per-line editors, analysis panel, icons
+  dsp/        biquads, whole-chain analysis, convolution IRs, overlay curves
+  formats/    REW / Peace / Wavelet import and export
+  pro/        optional numpy features: analyzer, sweep measurement, PEQ fit
+  ui/         window, chain view, inspector, graph, pages, tray, dialogs
+  autoeq.py   the AutoEQ/OPRA catalogue Peace installs
+  backup.py   rotating backups      health.py  Health page checks
+  devices.py  APO device registration      share.py   phone share server
+  settings.py preferences           update.py  opt-in release check
   paths.py    locates the Equalizer APO installation
-presets/
-  voicing/    device-independent use-case tone shapes
-tools/
-  autoeq_import.py   decode the AutoEQ database into APO presets
-  build_voicings.py  regenerate presets/voicing/
-tests/        parser and filter-maths checks
-examples/     worked example presets
-run.py            entry point for source runs and the packaged build
-ApoEditor.spec    PyInstaller recipe for the lean standalone build
+presets/voicing/   device-independent use-case tone shapes
+tools/             autoeq_import.py, build_voicings.py, make_icon.py
+tests/             one script per area, plus offscreen GUI tests
+packaging/         winget and Scoop manifests
+.github/workflows/ CI: tests on every push, builds and releases on v* tags
 ```
 
 ## Tests
 
+Each test is a plain script that exits non-zero on failure:
+
 ```bat
-.venv\Scripts\python tests\test_config.py
-.venv\Scripts\python tests\test_dsp.py
+for %t in (tests\test_*.py) do .venv\Scripts\python %t
 ```
 
-`test_dsp.py` asserts the defining property of each filter type — a peaking
+GUI tests run offscreen on temporary files, with their own settings scope and
+data folder, so they never touch your configuration or preferences. The Pro
+tests skip when numpy/soundcard are absent. `test_gui_convolution.py` drives
+the author's own install and skips elsewhere.
+
+`test_dsp.py` asserts the defining property of each filter type: a peaking
 filter reaching its gain at centre, a Butterworth low-pass sitting at −3 dB at
-Fc, a Q=0.707 shelf not overshooting while a high-Q one does — so a wrong
+Fc, a Q=0.707 shelf not overshooting while a high-Q one does. A wrong
 coefficient formula fails in the suite rather than in someone's ears.
-`test_config.py` covers the grammar, including that a real AutoEQ export
-round-trips byte for byte.
 
 ## Limitations
 
-- `Copy` lines are shown and edited but are not modelled in the analysis graph.
-- Convolution impulse responses are not read, so they do not appear in the graph.
+- `If:` conditions are evaluated with `sampleRate` and `channelCount` only;
+  conditions on device names or functions are treated as true, and noted.
+- `Copy` analysis assumes the same test signal on every input channel.
+- Peace import reads the "All" speaker target, and of Peace's numbered filter
+  types only the low and high shelves (14, 15) are known; other bands are
+  skipped with a warning.
+- No target curve is bundled; overlays come from your own files.
 - Windows only, since Equalizer APO is.
 
 ## Credits
@@ -225,8 +297,10 @@ round-trips byte for byte.
   GPLv2. This project is an independent editor and shares no code with it.
 - [AutoEQ](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen, for the
   measurement-derived corrections the example presets are decoded from.
+- [SoundCard](https://github.com/bastibe/SoundCard) by Bastian Bechtold, for
+  WASAPI capture in the Pro build.
 - Filter coefficients follow Robert Bristow-Johnson's Audio EQ Cookbook.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT; see [LICENSE](LICENSE).

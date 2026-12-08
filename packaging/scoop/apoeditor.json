@@ -1,0 +1,27 @@
+{
+    "version": "2.0.0",
+    "description": "A replacement configuration editor for Equalizer APO with an interactive EQ graph.",
+    "homepage": "https://github.com/Eustakius/equalizer-apo-editor",
+    "license": "MIT",
+    "notes": "Requires Equalizer APO (not bundled): https://sourceforge.net/projects/equalizerapo/",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Eustakius/equalizer-apo-editor/releases/download/v2.0.0/ApoEditor-win64.zip",
+            "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+    },
+    "extract_dir": "ApoEditor",
+    "bin": [["ApoEditor.exe", "apoeditor"]],
+    "shortcuts": [["ApoEditor.exe", "Equalizer APO Configuration Editor"]],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/Eustakius/equalizer-apo-editor/releases/download/v$version/ApoEditor-win64.zip"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS.txt"
+        }
+    }
+}

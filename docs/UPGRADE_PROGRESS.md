@@ -13,7 +13,7 @@ Read this file first when resuming.
 - [x] Phase 4 — workflow features: pages (`ui/pages.py`: AutoEQ, Library + voicing layers, Devices + per-device profiles), Bypass (Ctrl+B, file restored on exit), file watcher, backups + Restore dialog, Import/Export, LAN share (`share.py`, `ShareDialog`), tray + global hotkeys (`ui/tray.py`), Preferences; tests `test_gui_workflow`, `test_share`. Tests isolate settings/backups via APOEDITOR_SETTINGS_ORG / APOEDITOR_DATA_DIR
 - [x] Phase 5 — Health page (`HealthPage` in `ui/pages.py`): background run at startup and on page open, fixes per finding, sidebar badge tint
 - [x] Phase 6 — Pro extra (`apoeditor/pro/`): numpy + soundcard (sounddevice has no high-level WASAPI loopback, checked via Context7), live analyzer on the editor graph, log-sweep measurement + PEQ fit (Measure page), `requirements-pro.txt`, `ApoEditorPro.spec` (execs ApoEditor.spec with PRO=True); tests `test_pro_dsp`, `test_gui_measure` (skip when deps absent)
-- [ ] Phase 7 — CI, packaging, README (CI + packaging proposed as a separate session)
+- [x] Phase 7 — `update.py` (opt-in, daily, notice only), About, version 2.0.0, `.github/workflows/ci.yml` (tests + tagged lean/Pro release, signing only with SIGNING_CERT), `packaging/` winget + Scoop (hash placeholders until first release), README rewrite + new screenshot. Done here: the proposed CI session was never started
 
 APOM receiver runs in its own session in `D:\APOM`.
 

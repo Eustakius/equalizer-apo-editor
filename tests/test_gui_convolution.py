@@ -48,8 +48,11 @@ def main():
     target_wav = r"D:\Apo\Convolution\ASH-IR-Dataset\BRIRs\R11\BRIR_R11_P1_E0_A0.wav"
     expected_rel = r"..\Convolution\ASH-IR-Dataset\BRIRs\R11\BRIR_R11_P1_E0_A0.wav"
 
-    check("Target WAV exists on disk", os.path.isfile(target_wav), target_wav)
-    check("Config file exists on disk", os.path.isfile(config_path), config_path)
+    if not (os.path.isfile(target_wav) and os.path.isfile(config_path)):
+        # This test drives the author's own Equalizer APO install; elsewhere
+        # (CI, other machines) there is nothing to run it against.
+        print("SKIP  needs D:/Apo with the ASH-IR dataset")
+        return
 
     with open(config_path, "r", encoding="utf-8") as f:
         orig_content = f.read()

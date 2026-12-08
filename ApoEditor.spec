@@ -44,7 +44,11 @@ EXCLUDED_MODULES = [
 
 if PRO:
     # The Measure page: numpy for the FFTs, soundcard (cffi) for WASAPI capture.
-    EXCLUDED_MODULES = [m for m in EXCLUDED_MODULES if m not in ("numpy", "soundcard", "cffi")]
+    # cffi's build hooks alias distutils, which fails if it is excluded.
+    EXCLUDED_MODULES = [
+        m for m in EXCLUDED_MODULES
+        if m not in ("numpy", "soundcard", "cffi", "distutils", "setuptools")
+    ]
 
 # Shared libraries the hook drags in regardless of the module excludes.
 # opengl32sw.dll alone is ~20 MB of software OpenGL fallback that a
@@ -55,8 +59,8 @@ EXCLUDED_BINARIES = {
     "qt6qmlworkerscript.dll", "qt6quickcontrols2.dll", "qt6quicktemplates2.dll",
     "qt6pdf.dll", "qt6network.dll", "qt6opengl.dll", "qt6svg.dll",
     "qt6virtualkeyboard.dll", "qt6multimedia.dll", "qt6charts.dll",
-    "libcrypto-3.dll", "libssl-3.dll", "libcrypto-3-x64.dll",
-    "libssl-3-x64.dll", "d3dcompiler_47.dll",
+    # (Python's OpenSSL DLLs stay: the opt-in update check uses HTTPS.)
+    "d3dcompiler_47.dll",
 }
 
 # Qt plugin directories that only matter to the modules above.
