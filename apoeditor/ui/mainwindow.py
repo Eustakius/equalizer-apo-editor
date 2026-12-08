@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import os
 
-from PySide6.QtCore import QTimer, Qt
+from PySide6.QtCore import QFileSystemWatcher, QTimer, Qt
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import settings
+from .. import backup, formats, settings, share
 from ..config.model import (
     FILTER_TYPES,
     LINE_TYPES,
@@ -44,11 +44,19 @@ from ..paths import default_config_path, find_config_dir
 from . import icons
 from .analysispanel import AnalysisPanel
 from .chain import ChainFilter, ChainModel, ChainView
+from .dialogs import BackupDialog, SettingsDialog, ShareDialog
+from .pages import AutoEqPage, DevicesPage, LibraryPage
 from .shell import CommandPalette, Inspector, PaletteEntry, Sidebar
+from .tray import TrayController
 from .theme import THEMES, build_stylesheet, get_theme, save_theme_preference
 
 #: Parsing alone gets slow beyond this; the chain view itself is virtualized.
 LARGE_FILE_LINES = 100_000
+
+#: Lines that only route or annotate, left alone by Bypass.
+_STRUCTURAL = {"device", "channel", "stage", "if", "elseif", "else", "endif",
+               "eval", "comment", "blank"}
+BYPASS_NOTE = "Bypassed by the configuration editor: turn Bypass off, or restore a backup."
 
 
 class MainWindow(QMainWindow):
@@ -65,6 +73,15 @@ class MainWindow(QMainWindow):
         #: Serialised state as of the last committed edit.
         self._snapshot = ""
 
+        #: Text this editor last wrote, so the file watcher ignores our own saves.
+        self._last_written: str | None = None
+        self._bypassed = False
+        self._pre_bypass_text: str | None = None
+        self._edited_while_bypassed = False
+        self._quitting = False
+        self.share_server: share.ShareServer | None = None
+        self.tray: TrayController | None = None
+
         self.current_theme = get_theme()
         icons.set_theme(self.current_theme)
         self.pages: dict[str, int] = {}
@@ -80,8 +97,16 @@ class MainWindow(QMainWindow):
         self._analysis_timer.setInterval(60)
         self._analysis_timer.timeout.connect(self._refresh_analysis)
 
+        self.watcher = QFileSystemWatcher(self)
+        self.watcher.fileChanged.connect(lambda _p: self._watch_timer.start())
+        self._watch_timer = QTimer(self)
+        self._watch_timer.setSingleShot(True)
+        self._watch_timer.setInterval(250)
+        self._watch_timer.timeout.connect(self._on_file_changed)
+
         self._restore_layout()
         self.load(path or default_config_path())
+        self.tray = TrayController(self)
 
     # ------------------------------------------------------------------
     # UI construction
@@ -164,6 +189,20 @@ class MainWindow(QMainWindow):
             "Overlay another configuration's response",
         )
         self.clear_overlays_action = a("&Clear comparison", self._clear_overlays)
+        self.bypass_action = a(
+            "&Bypass", self.set_bypass, "Ctrl+B", icons.bypass_icon(),
+            "Hear the audio without any processing (A/B). The file is restored when "
+            "Bypass is turned off.",
+            checkable=True,
+        )
+        self.import_action = a("&Import...", self.import_file, "Ctrl+I", None,
+                               "Import REW, Peace, Wavelet or AutoEQ files")
+        self.restore_action = a("&Restore backup...", self.restore_backup)
+        self.share_action = a("S&hare to phone...", self.share_to_phone, None, None,
+                              "Let APOM on your phone fetch this preset over Wi-Fi")
+        self.settings_action = a("&Preferences...", self.open_settings, "Ctrl+,")
+        self.reference_action = a("Configuration &reference", lambda: self._open_url(
+            "https://sourceforge.net/p/equalizerapo/wiki/Configuration%20reference/"))
 
         self._build_menus()
         self._build_topbar()
@@ -173,6 +212,15 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget(self)
         self.sidebar.pageChanged.connect(self.stack.setCurrentIndex)
         self.add_page("editor", "Editor", icons.eq_icon(), self._build_editor_page())
+        self.library_page = LibraryPage(self)
+        self.add_page("library", "Library", icons.library_icon(), self.library_page.widget,
+                      "Presets and voicings")
+        self.autoeq_page = AutoEqPage(self)
+        self.add_page("autoeq", "AutoEQ", icons.headphones_icon(), self.autoeq_page.widget,
+                      "Headphone corrections")
+        self.devices_page = DevicesPage(self)
+        self.add_page("devices", "Devices", icons.device_icon(), self.devices_page.widget,
+                      "Equalizer APO per device, and a preset per device")
 
         central = QWidget(self)
         layout = QHBoxLayout(central)
@@ -193,9 +241,19 @@ class MainWindow(QMainWindow):
         bar = self.menuBar()
         file_menu = bar.addMenu("&File")
         for action in (self.new_action, self.open_action, self.save_action,
-                       self.save_as_action, None, self.preset_action, None,
-                       self.quit_action):
+                       self.save_as_action, None, self.preset_action, self.import_action):
             file_menu.addSeparator() if action is None else file_menu.addAction(action)
+        export_menu = file_menu.addMenu("&Export")
+        for fmt in formats.EXPORTERS:
+            export_menu.addAction(f"{fmt.name}...").triggered.connect(
+                lambda _c=False, f=fmt: self.export_file(f)
+            )
+        file_menu.addSeparator()
+        file_menu.addAction(self.restore_action)
+        file_menu.addAction(self.share_action)
+        file_menu.addSeparator()
+        file_menu.addAction(self.settings_action)
+        file_menu.addAction(self.quit_action)
         self.file_menu = file_menu
 
         edit = bar.addMenu("&Edit")
@@ -228,11 +286,14 @@ class MainWindow(QMainWindow):
 
         tools = bar.addMenu("&Tools")
         tools.addAction(self.auto_preamp_action)
+        tools.addAction(self.bypass_action)
         tools.addSeparator()
         tools.addAction(self.devices_action)
+        tools.addAction(self.share_action)
         self.tools_menu = tools
 
         self.help_menu = bar.addMenu("&Help")
+        self.help_menu.addAction(self.reference_action)
 
     def _fill_add_menu(self, menu: QMenu) -> None:
         for cls in LINE_TYPES:
@@ -266,6 +327,13 @@ class MainWindow(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         bar.addWidget(spacer)
         self.topbar_end = bar.addSeparator()
+
+        self.bypass_button = QToolButton(self)
+        self.bypass_button.setObjectName("bypass")
+        self.bypass_button.setDefaultAction(self.bypass_action)
+        self.bypass_button.setText("Bypass")
+        self.bypass_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        bar.addWidget(self.bypass_button)
 
         self.instant_button = QToolButton(self)
         self.instant_button.setDefaultAction(self.instant_action)
@@ -413,7 +481,10 @@ class MainWindow(QMainWindow):
             (self.palette_action, icons.search_icon), (self.devices_action, icons.device_icon),
         ):
             action.setIcon(icon())
-        self.sidebar.set_icon(self.pages["editor"], icons.eq_icon())
+        for key, icon in (("editor", icons.eq_icon), ("library", icons.library_icon),
+                          ("autoeq", icons.headphones_icon), ("devices", icons.device_icon)):
+            self.sidebar.set_icon(self.pages[key], icon())
+        self.bypass_action.setIcon(icons.bypass_icon())
 
     # ------------------------------------------------------------------
     # File handling
@@ -450,7 +521,13 @@ class MainWindow(QMainWindow):
         self.path = path
         self.config_dir = os.path.dirname(os.path.abspath(path))
         self.lines = parse_config(text)
+        self._last_written = text
+        self.take_backup()
+        self._watch(path)
         self._reset_history()
+        self.library_page.refresh()
+        if self.autoeq_page.catalogue is not None and not self.autoeq_page.catalogue.sources:
+            self.autoeq_page.catalogue = None  # retry in the new config folder
 
     def _reset_history(self) -> None:
         self._undo_stack.clear()
@@ -511,6 +588,7 @@ class MainWindow(QMainWindow):
 
     def replace_lines(self, lines: list[ConfigLine], message: str = "") -> None:
         """Swap the whole chain (preset, import, AutoEQ) as one undoable edit."""
+        self.take_backup()
         self.lines = lines
         self.selected_index = None
         self._rebuild_list()
@@ -522,12 +600,11 @@ class MainWindow(QMainWindow):
     def save(self) -> bool:
         if not self.path:
             return self.save_as()
+        if self._bypassed:
+            # An explicit save ends bypass: the real chain goes to disk.
+            self._set_bypass_state(False)
         renumber_filters(self.lines)
-        try:
-            with open(self.path, "w", encoding="utf-8", newline="\r\n") as handle:
-                handle.write(serialize_config(self.lines))
-        except OSError as error:
-            QMessageBox.critical(self, "Save", f"Could not write the file:\n{error}")
+        if not self._write_text(serialize_config(self.lines), report=True):
             return False
         # Renumbering can change the text, so re-baseline the undo snapshot.
         self._snapshot = serialize_config(self.lines)
@@ -568,11 +645,29 @@ class MainWindow(QMainWindow):
         return True
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        if (not self._quitting and settings.minimize_to_tray()
+                and self.tray is not None and self.tray.icon.isVisible()):
+            self.hide()
+            self.tray.icon.showMessage("Still running", "The editor is in the notification area.")
+            event.ignore()
+            return
+        self._quitting = False
+        if self._bypassed:
+            self.set_bypass(False)
         if self._confirm_discard():
             self._save_layout()
+            if self.share_server is not None:
+                self.share_server.stop()
+            if self.tray is not None:
+                self.tray.shutdown()
             event.accept()
         else:
             event.ignore()
+
+    def quit(self) -> None:
+        """Close for real, even when closing normally keeps the editor in the tray."""
+        self._quitting = True
+        self.close()
 
     # ------------------------------------------------------------------
     # Chain
@@ -708,11 +803,10 @@ class MainWindow(QMainWindow):
         self._insert(DeviceLine(patterns=pattern))
 
     def open_device_selector(self) -> None:
-        """Open the Equalizer APO device manager & configurator dialog."""
-        from .deviceselectordialog import DeviceSelectorDialog
-
-        dialog = DeviceSelectorDialog(self)
-        dialog.exec()
+        """Show the Devices page (installation and per-device presets)."""
+        self.devices_page.manager.refresh_devices()
+        self.devices_page.refresh_profiles()
+        self.show_page("devices")
 
     # -- clipboard -----------------------------------------------------
     def _focused_text_editor(self):
@@ -784,6 +878,7 @@ class MainWindow(QMainWindow):
         self._update_undo_actions()
         self._schedule_analysis()
         self._update_counts()
+        self._update_share()
         if self.instant_action.isChecked():
             self._instant_timer.start()
 
@@ -846,6 +941,10 @@ class MainWindow(QMainWindow):
             self._instant_timer.start()
 
     def _instant_save(self) -> None:
+        if self._bypassed:
+            # Held in memory; written when bypass ends.
+            self._edited_while_bypassed = True
+            return
         if self.path and self.instant_action.isChecked():
             self.save()
 
@@ -916,13 +1015,8 @@ class MainWindow(QMainWindow):
         Unlike save(), this leaves the undo snapshot alone: the gesture
         becomes one undo step when it ends.
         """
-        if not self.path:
-            return
-        try:
-            with open(self.path, "w", encoding="utf-8", newline="\r\n") as handle:
-                handle.write(serialize_config(self.lines))
-        except OSError:
-            pass
+        if self.path and not self._bypassed:
+            self._write_text(serialize_config(self.lines))
 
     def _on_add_requested(self, fc: float, gain: float) -> None:
         fc = round(fc, 1) if fc < 1000 else float(round(fc))
@@ -1025,6 +1119,211 @@ class MainWindow(QMainWindow):
         self.analysis.clear_overlays()
 
     # ------------------------------------------------------------------
+    # Disk: writing, watching, backups
+    # ------------------------------------------------------------------
+    def _write_text(self, text: str, report: bool = False) -> bool:
+        try:
+            with open(self.path, "w", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(text)
+        except OSError as error:
+            if report:
+                QMessageBox.critical(self, "Save", f"Could not write the file:\n{error}")
+            return False
+        self._last_written = text
+        return True
+
+    def take_backup(self) -> None:
+        if self.path and os.path.isfile(self.path):
+            try:
+                backup.create_backup(self.path)
+            except OSError:
+                pass
+
+    def restore_backup(self) -> None:
+        BackupDialog(self).exec()
+
+    def _watch(self, path: str) -> None:
+        if self.watcher.files():
+            self.watcher.removePaths(self.watcher.files())
+        if path and os.path.isfile(path):
+            self.watcher.addPath(path)
+
+    def _on_file_changed(self) -> None:
+        """Another program changed the file (Peace, a text editor, a sync tool)."""
+        if not self.path:
+            return
+        # Editors that save by replacing the file drop it from the watcher.
+        self._watch(self.path)
+        try:
+            with open(self.path, "r", encoding="utf-8-sig", errors="replace") as handle:
+                text = handle.read()
+        except OSError:
+            return
+        if self._last_written is not None and _same_text(text, self._last_written):
+            return
+        if self._bypassed:
+            return
+        if self.dirty:
+            answer = QMessageBox.question(
+                self, "File changed",
+                f"{os.path.basename(self.path)} was changed by another program.\n\n"
+                "Reload it and lose your unsaved edits?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        selected = self.selected_index
+        self.lines = parse_config(text)
+        self._last_written = text
+        self._reset_history()
+        if selected is not None and selected < len(self.lines):
+            self.selected_index = selected
+            self._rebuild_list()
+        self.statusBar().showMessage("Reloaded: the file was changed by another program", 6000)
+
+    # ------------------------------------------------------------------
+    # Bypass
+    # ------------------------------------------------------------------
+    def bypass_text(self) -> str:
+        """The chain with every processing line switched off."""
+        lines = copy.deepcopy(self.lines)
+        for line in lines:
+            if line.key not in _STRUCTURAL:
+                line.enabled = False
+        from ..config.model import CommentLine
+
+        return serialize_config([CommentLine(BYPASS_NOTE)] + lines)
+
+    def set_bypass(self, enabled: bool) -> None:
+        if enabled == self._bypassed:
+            return
+        if not self.path:
+            self.bypass_action.setChecked(False)
+            self.statusBar().showMessage("Save the configuration before using Bypass", 6000)
+            return
+        if enabled:
+            if self.dirty and self.instant_action.isChecked():
+                self.save()
+            try:
+                with open(self.path, "r", encoding="utf-8-sig", errors="replace") as handle:
+                    self._pre_bypass_text = handle.read()
+            except OSError:
+                self._pre_bypass_text = serialize_config(self.lines)
+            self.take_backup()
+            self._edited_while_bypassed = False
+            if self._write_text(self.bypass_text(), report=True):
+                self._set_bypass_state(True)
+            else:
+                self.bypass_action.setChecked(False)
+        else:
+            self._set_bypass_state(False)
+            if self._edited_while_bypassed and self.instant_action.isChecked():
+                self.save()
+            elif self._pre_bypass_text is not None:
+                self._write_text(self._pre_bypass_text, report=True)
+            self._pre_bypass_text = None
+
+    def _set_bypass_state(self, bypassed: bool) -> None:
+        self._bypassed = bypassed
+        self.bypass_action.blockSignals(True)
+        self.bypass_action.setChecked(bypassed)
+        self.bypass_action.blockSignals(False)
+        self.statusBar().showMessage(
+            "Bypass on: Equalizer APO is passing audio through untouched" if bypassed
+            else "Bypass off", 4000,
+        )
+
+    # ------------------------------------------------------------------
+    # Import, export, sharing, preferences
+    # ------------------------------------------------------------------
+    def append_lines(self, lines: list[ConfigLine]) -> None:
+        self.lines.extend(lines)
+        self.selected_index = len(self.lines) - 1
+        self._rebuild_list()
+        self._commit()
+
+    def import_file(self) -> None:
+        filters = ";;".join(
+            ["Everything supported (*.txt *.peace *.csv)"]
+            + [f"{fmt.name} ({fmt.pattern.split('(')[1]}" for fmt in formats.IMPORTERS]
+        )
+        path, chosen = QFileDialog.getOpenFileName(self, "Import", self.config_dir, filters)
+        if not path:
+            return
+        try:
+            with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
+                text = handle.read()
+        except OSError as error:
+            QMessageBox.critical(self, "Import", f"Could not read it:\n{error}")
+            return
+        key = next((f.key for f in formats.IMPORTERS if chosen.startswith(f.name)), None)
+        lines, warnings = formats.import_text(text, path, key)
+        if not lines:
+            QMessageBox.warning(self, "Import", "\n".join(warnings) or "Nothing to import.")
+            return
+        self.replace_lines(lines, f"Imported {os.path.basename(path)}")
+        if warnings:
+            QMessageBox.information(self, "Import", "Imported, with notes:\n\n" + "\n".join(warnings))
+
+    def export_file(self, fmt) -> None:
+        base = os.path.splitext(os.path.basename(self.path or "config.txt"))[0]
+        suggestion = os.path.join(self.config_dir, f"{base} - {fmt.name}.txt")
+        path, _ = QFileDialog.getSaveFileName(self, f"Export as {fmt.name}", suggestion,
+                                              fmt.pattern)
+        if not path:
+            return
+        text = fmt.function(self.lines, self.config_dir, self.analysis.rate)
+        try:
+            with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(text)
+        except OSError as error:
+            QMessageBox.critical(self, "Export", f"Could not write it:\n{error}")
+            return
+        self.statusBar().showMessage(f"Exported {path}", 6000)
+
+    def share_to_phone(self) -> None:
+        if self.share_server is None or not self.share_server.running:
+            self.share_server = share.ShareServer()
+            self._update_share()
+            try:
+                self.share_server.start()
+            except OSError as error:
+                QMessageBox.critical(self, "Share", f"Could not start sharing:\n{error}")
+                self.share_server = None
+                return
+        ShareDialog(self, self.share_server).exec()
+
+    def _update_share(self) -> None:
+        if self.share_server is None:
+            return
+        name = os.path.splitext(os.path.basename(self.path or "Untitled"))[0]
+        self.share_server.update(
+            name,
+            formats.exporter("apo").function(self.lines, self.config_dir),
+            formats.exporter("wavelet").function(self.lines, self.config_dir),
+        )
+
+    def open_settings(self) -> None:
+        SettingsDialog(self).exec()
+
+    def apply_hotkeys(self) -> None:
+        if self.tray is None or self.tray.hotkeys is None:
+            return
+        self.tray.hotkeys.apply(settings.hotkeys())
+        if self.tray.hotkeys.failed:
+            QMessageBox.warning(
+                self, "Hotkeys",
+                "These hotkeys could not be registered (another program may own them):\n\n"
+                + "\n".join(self.tray.hotkeys.failed),
+            )
+
+    def _open_url(self, url: str) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl(url))
+
+    # ------------------------------------------------------------------
     # Command palette
     # ------------------------------------------------------------------
     def show_palette(self) -> None:
@@ -1074,5 +1373,18 @@ class MainWindow(QMainWindow):
         return entries
 
     def extra_palette_entries(self) -> list[PaletteEntry]:
-        """Hook for pages that contribute searchable entries (AutoEQ models)."""
-        return []
+        """Every AutoEQ model, so typing a headphone name jumps to it."""
+        catalogue = self.autoeq_page.ensure_loaded()
+        return [
+            PaletteEntry(f"AutoEQ: {name}", lambda n=name: self._open_model(n), "headphone")
+            for name in catalogue.models
+        ]
+
+    def _open_model(self, name: str) -> None:
+        self.show_page("autoeq")
+        self.autoeq_page.select(name)
+
+
+def _same_text(a: str, b: str) -> bool:
+    """Equal apart from line endings, which the save converts to CRLF."""
+    return a.replace("\r\n", "\n") == b.replace("\r\n", "\n")

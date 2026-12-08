@@ -12,7 +12,8 @@ import os
 
 from PySide6.QtCore import QByteArray, QSettings
 
-ORGANISATION = "ApoEditor"
+#: Tests point this elsewhere so they never touch the user's preferences.
+ORGANISATION = os.environ.get("APOEDITOR_SETTINGS_ORG", "ApoEditor")
 APPLICATION = "ApoEditor"
 
 #: The pre-2.0 theme preference file.

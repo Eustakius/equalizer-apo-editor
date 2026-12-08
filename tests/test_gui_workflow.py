@@ -1,0 +1,129 @@
+"""Bypass, file watching, backups, import/export, pages. Offscreen.
+
+Run with: python tests/test_gui_workflow.py
+Works on a temporary config folder; settings and backups go to temporary places.
+"""
+
+import os
+import sys
+import tempfile
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["APOEDITOR_SETTINGS_ORG"] = "ApoEditorTests"
+os.environ.setdefault("APOEDITOR_DATA_DIR", tempfile.mkdtemp(prefix="apoeditor-test-"))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from PySide6.QtWidgets import QApplication
+
+from apoeditor import backup
+from apoeditor.config.parser import parse_config
+from apoeditor.ui.mainwindow import BYPASS_NOTE, MainWindow
+from apoeditor.ui.pages import read_profiles, write_profiles
+
+app = QApplication.instance() or QApplication(sys.argv)
+
+FAILURES = []
+
+CONFIG = "Preamp: -4 dB\nFilter 1: ON PK Fc 1000 Hz Gain 3 dB Q 1\nChannel: L\nCopy: L=L R=R\n"
+
+
+def check(label, condition, detail=""):
+    if not condition:
+        FAILURES.append(label)
+    status = "PASS" if condition else "FAIL"
+    print(f"{status}  {label}" + (f"   {detail}" if detail else ""))
+
+
+def read(path):
+    with open(path, encoding="utf-8") as handle:
+        return handle.read().replace("\r\n", "\n")
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "config.txt")
+        write(path, CONFIG)
+        win = MainWindow(path)
+        win.instant_action.setChecked(True)  # other tests may have saved it off
+        check("opening takes a backup", len(backup.list_backups(path)) == 1)
+
+        # -- bypass ------------------------------------------------------
+        win.bypass_action.setChecked(True)
+        on_disk = read(path)
+        check("bypass writes a passthrough file",
+              BYPASS_NOTE in on_disk and "Filter 1: OFF" in on_disk and "# Preamp" in on_disk
+              and "Channel: L" in on_disk, on_disk)
+        check("bypass leaves the editor's chain alone", win.lines[1].enabled)
+        win.bypass_action.setChecked(False)
+        check("bypass off restores the file", read(path) == CONFIG, read(path))
+
+        win.bypass_action.setChecked(True)
+        win.lines[1].gain = 5.0
+        win._commit()
+        win._instant_save()
+        check("edits during bypass are not written", "OFF" in read(path))
+        win.bypass_action.setChecked(False)
+        check("bypass off writes edits made meanwhile", "Gain 5 dB" in read(path), read(path))
+
+        # -- external change ---------------------------------------------
+        write(path, "Preamp: -9 dB\n")
+        win._on_file_changed()
+        check("external change reloads a clean editor",
+              len(win.lines) == 1 and win.lines[0].gain == -9)
+        win.save()
+        before = len(win.lines)
+        win._on_file_changed()
+        check("own saves are ignored by the watcher", len(win.lines) == before)
+
+        # -- import / export ---------------------------------------------
+        peace = os.path.join(folder, "x.peace")
+        write(peace, "[Equalizer]\nPreAmp=-2\nFilter1=PK 500 3 1.0\n")
+        from apoeditor import formats
+
+        lines, _ = formats.import_text(read(peace), peace)
+        win.replace_lines(lines, "Imported")
+        check("import replaces the chain", [l.key for l in win.lines] == ["preamp", "filter"])
+        win.undo()
+        check("import is undoable", win.lines[0].gain == -9)
+
+        # -- library layer -------------------------------------------------
+        page = win.library_page
+        page.refresh()
+        voicing_rows = [i for i in range(page.list.count())
+                        if (page.list.item(i).data(0x0100) or ("", ""))[1] == "voicing"]
+        check("library lists bundled voicings", bool(voicing_rows))
+        page.list.setCurrentRow(voicing_rows[0])
+        page.add_layer()
+        layer = win.lines[-1]
+        check("voicing added as an Include layer", layer.key == "include"
+              and layer.path.startswith(os.path.join("Presets", "Voicings")), layer.path)
+        check("voicing copied where APO can read it",
+              os.path.isfile(os.path.join(folder, layer.path)))
+
+        # -- device profiles ---------------------------------------------
+        base = parse_config("Preamp: -3 dB\n")
+        written = write_profiles(base, [('"Headphones" {abc}', "Presets\\HD600.txt")])
+        check("profiles block written", [l.key for l in written] ==
+              ["preamp", "comment", "device", "include", "device", "comment"])
+        check("profiles read back", read_profiles(written) == {'"Headphones" {abc}': "Presets\\HD600.txt"})
+        rewritten = write_profiles(written, [])
+        check("profiles block removed cleanly", [l.key for l in rewritten] == ["preamp"])
+
+        # -- AutoEQ page (only when Peace's databases are installed) ------
+        catalogue = win.autoeq_page.ensure_loaded()
+        check("AutoEQ page loads without databases", catalogue is not None)
+
+        win.dirty = False
+        win.quit()
+
+    print("\nALL PASS" if not FAILURES else f"\n{len(FAILURES)} FAILED: {FAILURES}")
+    return 1 if FAILURES else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -19,9 +19,17 @@ KEEP = 30
 _STAMP = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?\.txt$")
 
 
-def backup_root() -> str:
+def data_dir() -> str:
+    """Per-user data folder; APOEDITOR_DATA_DIR overrides it (tests)."""
+    override = os.environ.get("APOEDITOR_DATA_DIR")
+    if override:
+        return override
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    return os.path.join(base, "ApoEditor", "backups")
+    return os.path.join(base, "ApoEditor")
+
+
+def backup_root() -> str:
+    return os.path.join(data_dir(), "backups")
 
 
 def backup_dir(config_path: str, root: str | None = None) -> str:

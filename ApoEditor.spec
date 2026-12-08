@@ -30,8 +30,9 @@ EXCLUDED_MODULES = [
     # The response maths is pure Python, so no numerical stack is needed.
     "numpy", "scipy", "matplotlib", "pandas",
     # Standard library we never touch
+    # (http, email and html stay: the phone share server uses http.server.)
     "tkinter", "unittest", "pydoc", "doctest", "pdb", "sqlite3",
-    "xml", "email", "http", "html", "ftplib", "distutils",
+    "xml", "ftplib", "distutils",
     "setuptools", "pip", "lib2to3", "asyncio", "multiprocessing",
 ]
 

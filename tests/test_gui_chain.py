@@ -8,6 +8,9 @@ import sys
 import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["APOEDITOR_SETTINGS_ORG"] = "ApoEditorTests"
+import tempfile as _tempfile
+os.environ.setdefault("APOEDITOR_DATA_DIR", _tempfile.mkdtemp(prefix="apoeditor-test-"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from PySide6.QtCore import QCoreApplication

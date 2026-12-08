@@ -10,7 +10,7 @@ Read this file first when resuming.
   `paths.resource_path/registry_values`; tests `test_chain`, `test_ir_response`, `test_formats`
 - [x] Phase 2 — UI shell redesign: menu bar + slim top bar, sidebar (`ui/shell.py`), virtualized chain (`ui/chain.py`), inspector (LineWidget form mode), command palette (Ctrl+K), peak meter; test `test_gui_chain`
 - [x] Phase 3 — interactive graph: nodes (drag Fc/gain, wheel Q, double-click add, right-click type), contribution shading, clip zone, hover readout, range lock, Compare overlays (snapshot, CSV via `dsp/curves.py`, preset), Auto preamp; live writes mid-drag without an undo step; test `test_gui_graph`. No bundled Harman target: no real data available, overlays come from user files
-- [ ] Phase 4 — workflow features
+- [x] Phase 4 — workflow features: pages (`ui/pages.py`: AutoEQ, Library + voicing layers, Devices + per-device profiles), Bypass (Ctrl+B, file restored on exit), file watcher, backups + Restore dialog, Import/Export, LAN share (`share.py`, `ShareDialog`), tray + global hotkeys (`ui/tray.py`), Preferences; tests `test_gui_workflow`, `test_share`. Tests isolate settings/backups via APOEDITOR_SETTINGS_ORG / APOEDITOR_DATA_DIR
 - [ ] Phase 5 — Health page
 - [ ] Phase 6 — Pro extra
 - [ ] Phase 7 — CI, packaging, README (CI + packaging proposed as a separate session)
