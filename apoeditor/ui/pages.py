@@ -1,12 +1,12 @@
-"""Sidebar pages besides the editor: AutoEQ, Library, Devices."""
+"""Sidebar pages besides the editor: AutoEQ, Library, Devices, Health."""
 
 from __future__ import annotations
 
 import os
 import shutil
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import autoeq, devices
+from .. import autoeq, devices, health
 from ..config.model import CommentLine, DeviceLine, IncludeLine
 from ..config.parser import parse_config
 from ..dsp import analysis
@@ -551,3 +551,87 @@ class DevicesPage:
             write_profiles(self.window.lines, profiles),
             f"Wrote {len(profiles)} device profile(s)",
         )
+
+
+# ---------------------------------------------------------------------------
+# Health
+# ---------------------------------------------------------------------------
+class _HealthSignals(QObject):
+    done = Signal(list)
+
+
+class _HealthRun(QRunnable):
+    """Registry scans and IR transforms can take a moment: off the UI thread."""
+
+    def __init__(self, path: str, signals: _HealthSignals) -> None:
+        super().__init__()
+        self.path = path
+        self.signals = signals
+
+    def run(self) -> None:
+        try:
+            findings = health.run_all(self.path)
+        except Exception as error:  # a check must never take the editor down
+            findings = [health.Finding(health.ERROR, "Health check failed", str(error))]
+        self.signals.done.emit(findings)
+
+
+class HealthPage:
+    """Why audio might not be processed, with a fix for each problem."""
+
+    def __init__(self, window) -> None:
+        self.window = window
+        self.findings: list = []
+        self.widget, layout = _page(window)
+        layout.addWidget(_heading(
+            self.widget, "Health check",
+            "Equalizer APO fails silently: a moved install folder, a device without the "
+            "APO, or a clipping preamp all just sound wrong. These checks look for each.",
+        ))
+        self.list = QListWidget(self.widget)
+        self.list.setWordWrap(True)
+        self.list.setSpacing(3)
+        self.status = QLabel("", self.widget)
+        self.status.setObjectName("subtitle")
+        run_button = QPushButton("Run checks again", self.widget)
+        run_button.clicked.connect(self.run)
+        row = QHBoxLayout()
+        row.addWidget(self.status, 1)
+        row.addWidget(run_button)
+        layout.addWidget(self.list, 1)
+        layout.addLayout(row)
+
+        self._signals = _HealthSignals(self.widget)
+        self._signals.done.connect(self._show)
+        self._running = False
+
+    def run(self) -> None:
+        if self._running or not self.window.path:
+            return
+        self._running = True
+        self.status.setText("Checking…")
+        QThreadPool.globalInstance().start(_HealthRun(self.window.path, self._signals))
+
+    def _show(self, findings: list) -> None:
+        self._running = False
+        self.findings = findings
+        theme = self.window.current_theme
+        colours = {health.OK: theme.good, health.WARNING: theme.warn, health.ERROR: theme.danger}
+        marks = {health.OK: "✓", health.WARNING: "!", health.ERROR: "✕"}
+        order = {health.ERROR: 0, health.WARNING: 1, health.OK: 2}
+        self.list.clear()
+        for finding in sorted(findings, key=lambda f: order[f.level]):
+            text = f"{marks[finding.level]}  {finding.title}"
+            if finding.detail:
+                text += f"\n      {finding.detail}"
+            if finding.fix:
+                text += f"\n      → {finding.fix}"
+            item = QListWidgetItem(text)
+            item.setForeground(QColor(colours[finding.level]))
+            self.list.addItem(item)
+        worst = health.worst_level(findings)
+        problems = sum(1 for f in findings if f.level != health.OK)
+        self.status.setText(
+            "Everything checks out." if not problems else f"{problems} thing(s) need attention."
+        )
+        self.window.set_health_badge(None if worst == health.OK else colours[worst])

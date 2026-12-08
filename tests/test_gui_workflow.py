@@ -118,6 +118,21 @@ def main():
         catalogue = win.autoeq_page.ensure_loaded()
         check("AutoEQ page loads without databases", catalogue is not None)
 
+        # -- health page ---------------------------------------------------
+        from PySide6.QtCore import QThreadPool
+
+        from apoeditor import health
+
+        win.health_page.run()
+        QThreadPool.globalInstance().waitForDone(30000)
+        app.processEvents()
+        check("health checks run in the background and report",
+              win.health_page.list.count() > 0 and not win.health_page._running)
+        win.health_page._show([health.Finding(health.ERROR, "Broken", "x", "fix it")])
+        check("an error tints the sidebar badge", win._health_colour == win.current_theme.danger)
+        win.health_page._show([health.Finding(health.OK, "Fine")])
+        check("all-clear removes the badge", win._health_colour is None)
+
         win.dirty = False
         win.quit()
 

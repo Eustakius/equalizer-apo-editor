@@ -45,7 +45,7 @@ from . import icons
 from .analysispanel import AnalysisPanel
 from .chain import ChainFilter, ChainModel, ChainView
 from .dialogs import BackupDialog, SettingsDialog, ShareDialog
-from .pages import AutoEqPage, DevicesPage, LibraryPage
+from .pages import AutoEqPage, DevicesPage, HealthPage, LibraryPage
 from .shell import CommandPalette, Inspector, PaletteEntry, Sidebar
 from .tray import TrayController
 from .theme import THEMES, build_stylesheet, get_theme, save_theme_preference
@@ -107,6 +107,7 @@ class MainWindow(QMainWindow):
         self._restore_layout()
         self.load(path or default_config_path())
         self.tray = TrayController(self)
+        QTimer.singleShot(1500, self.health_page.run)
 
     # ------------------------------------------------------------------
     # UI construction
@@ -221,6 +222,11 @@ class MainWindow(QMainWindow):
         self.devices_page = DevicesPage(self)
         self.add_page("devices", "Devices", icons.device_icon(), self.devices_page.widget,
                       "Equalizer APO per device, and a preset per device")
+        self.health_page = HealthPage(self)
+        self.add_page("health", "Health", icons.health_icon(), self.health_page.widget,
+                      "Checks that Equalizer APO can actually process audio")
+        self._health_colour: str | None = None
+        self.sidebar.pageChanged.connect(self._on_page_changed)
 
         central = QWidget(self)
         layout = QHBoxLayout(central)
@@ -433,11 +439,25 @@ class MainWindow(QMainWindow):
         self.pages[key] = index
         return index
 
+    def set_health_badge(self, colour: str | None) -> None:
+        """Tint the Health icon by the worst finding (None = all fine)."""
+        self._health_colour = colour
+        self.sidebar.set_icon(self.pages["health"], icons.health_icon(colour))
+        self.sidebar.buttons[self.pages["health"]].setToolTip(
+            "Checks that Equalizer APO can actually process audio"
+            + ("" if colour is None else " - something needs attention")
+        )
+
+    def _on_page_changed(self, index: int) -> None:
+        if index == self.pages.get("health"):
+            self.health_page.run()
+
     def show_page(self, key: str) -> None:
         index = self.pages.get(key)
         if index is not None:
             self.sidebar.set_current(index)
             self.stack.setCurrentIndex(index)
+            self._on_page_changed(index)
 
     # -- layout persistence --------------------------------------------
     def _restore_layout(self) -> None:
@@ -485,6 +505,7 @@ class MainWindow(QMainWindow):
                           ("autoeq", icons.headphones_icon), ("devices", icons.device_icon)):
             self.sidebar.set_icon(self.pages[key], icon())
         self.bypass_action.setIcon(icons.bypass_icon())
+        self.set_health_badge(self._health_colour)
 
     # ------------------------------------------------------------------
     # File handling
