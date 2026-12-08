@@ -30,6 +30,15 @@ def check(label: str, condition: bool, detail: str = "") -> None:
     print(f"{status}  {label}" + (f"   {detail}" if detail else ""))
 
 
+def select_convolution(win):
+    """Select the first Convolution line; returns its inspector editor."""
+    for row, line in enumerate(win.lines):
+        if isinstance(line, ConvolutionLine):
+            win.chain_view.select_source_row(row)
+            return win.inspector.line_widget
+    return None
+
+
 def main():
     print("--- Running Convolution GUI Integration Test ---")
     config_path = r"D:\Apo\config\config.txt"
@@ -48,16 +57,11 @@ def main():
         check("MainWindow initialized and loaded path", win.path == config_path)
         check("MainWindow config_dir matches config parent", win.config_dir.lower() == r"d:\apo\config")
 
-        # 2. Locate or insert a Convolution: line
-        conv_widget = None
-        for widget in win.widgets:
-            if isinstance(widget.line, ConvolutionLine):
-                conv_widget = widget
-                break
-
+        # 2. Locate or insert a Convolution: line, and open it in the inspector
+        conv_widget = select_convolution(win)
         if conv_widget is None:
             win.add_line("convolution")
-            conv_widget = win.widgets[win.selected_index]
+            conv_widget = win.inspector.line_widget
 
         check("Found or created Convolution: widget in MainWindow", conv_widget is not None)
         if not conv_widget:
@@ -114,11 +118,7 @@ def main():
 
         # 8. Reload the window from disk and verify persistence
         win.load(config_path)
-        reloaded_conv_widget = None
-        for widget in win.widgets:
-            if isinstance(widget.line, ConvolutionLine):
-                reloaded_conv_widget = widget
-                break
+        reloaded_conv_widget = select_convolution(win)
 
         check("Found Convolution widget after reload", reloaded_conv_widget is not None)
         reloaded_edit = reloaded_conv_widget.findChildren(QLineEdit)[0]

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -40,26 +41,45 @@ from .graphiceqdialog import GraphicEqDialog
 
 
 class LineWidget(QFrame):
-    """Editor for a single ConfigLine."""
+    """Editor for a single ConfigLine.
+
+    As a row (the original layout) everything sits on one line. With
+    `form=True` it is the inspector layout: enable and type on top, then one
+    labelled row per parameter.
+    """
 
     changed = Signal()
     structureChanged = Signal()
     selected = Signal(object)
     command = Signal(str, object)  # command name, this widget
 
-    def __init__(self, line: ConfigLine, config_dir: str = "", parent=None) -> None:
+    def __init__(
+        self, line: ConfigLine, config_dir: str = "", parent=None, form: bool = False
+    ) -> None:
         super().__init__(parent)
         self.line = line
         self.config_dir = config_dir or find_config_dir()
         self._updating = False
+        self.form = form
 
         self.setFrameShape(QFrame.StyledPanel)
         self.setAutoFillBackground(True)
         self.setFocusPolicy(Qt.StrongFocus)
 
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(4, 2, 6, 2)
-        self._layout.setSpacing(6)
+        if form:
+            self._form = QFormLayout(self)
+            self._form.setContentsMargins(10, 10, 10, 10)
+            self._form.setHorizontalSpacing(10)
+            self._form.setVerticalSpacing(8)
+            self._form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self._layout = QHBoxLayout()
+            self._layout.setContentsMargins(0, 0, 0, 0)
+            self._layout.setSpacing(8)
+            self._form.addRow(self._layout)
+        else:
+            self._layout = QHBoxLayout(self)
+            self._layout.setContentsMargins(4, 2, 6, 2)
+            self._layout.setSpacing(6)
 
         self.menu_button = QToolButton(self)
         self.menu_button.setText("⋮")
@@ -68,8 +88,9 @@ class LineWidget(QFrame):
         self.menu_button.setToolTip("Line actions")
         self.menu_button.clicked.connect(self._show_menu)
         self._layout.addWidget(self.menu_button)
+        self.menu_button.setVisible(not form)
 
-        self.enabled_box = QCheckBox(self)
+        self.enabled_box = QCheckBox("Enabled" if form else "", self)
         self.enabled_box.setToolTip("Enable or disable this line")
         self.enabled_box.toggled.connect(self._on_enabled_toggled)
         self._layout.addWidget(self.enabled_box)
@@ -93,9 +114,19 @@ class LineWidget(QFrame):
         """Rebuild the parameter widgets for the current line type."""
         self._updating = True
         try:
-            for widget in self._param_widgets:
-                self._layout.removeWidget(widget)
-                widget.deleteLater()
+            if self.form:
+                # takeRow + deleteLater, not removeRow: a rebuild can be
+                # triggered by a combo inside the row being removed.
+                while self._form.rowCount() > 1:
+                    taken = self._form.takeRow(1)
+                    for item in (taken.labelItem, taken.fieldItem):
+                        if item is not None and item.widget() is not None:
+                            item.widget().hide()
+                            item.widget().deleteLater()
+            else:
+                for widget in self._param_widgets:
+                    self._layout.removeWidget(widget)
+                    widget.deleteLater()
             self._param_widgets.clear()
 
             self.enabled_box.setChecked(self.line.enabled)
@@ -104,6 +135,9 @@ class LineWidget(QFrame):
             self.type_combo.setEnabled(True)
 
             for spec in self.line.params():
+                if self.form:
+                    self._add_form_row(spec)
+                    continue
                 if spec.label:
                     label = QLabel(spec.label + ":", self)
                     self._add(label)
@@ -115,6 +149,19 @@ class LineWidget(QFrame):
     def _add(self, widget: QWidget) -> None:
         self._layout.insertWidget(self._layout.count() - 1, widget)
         self._param_widgets.append(widget)
+
+    def _add_form_row(self, spec) -> None:
+        field = QWidget(self)
+        row = QHBoxLayout(field)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        for widget in self._build_param(spec):
+            widget.setParent(field)
+            row.addWidget(widget)
+        row.addStretch(1)
+        label = QLabel(spec.label or ("Type" if spec.kind == COMBO else ""), self)
+        self._form.addRow(label, field)
+        self._param_widgets.extend([label, field])
 
     def _build_param(self, spec) -> list[QWidget]:
         name = spec.name

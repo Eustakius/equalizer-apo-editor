@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+import os
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -16,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..dsp import analysis
+from ..dsp import analysis, convolution
 
 MAGNITUDE, PHASE, GROUP_DELAY = "Magnitude", "Phase", "Group delay"
 
@@ -204,12 +205,43 @@ class ResponseGraph(QWidget):
         )
 
 
+class _IrSignals(QObject):
+    done = Signal(str, bool)  # path, transformed successfully
+
+
+class _IrLoader(QRunnable):
+    """Transforms one convolution IR off the UI thread."""
+
+    def __init__(self, path: str, signals: _IrSignals) -> None:
+        super().__init__()
+        self.path = path
+        self.signals = signals
+
+    def run(self) -> None:
+        try:
+            convolution.load(self.path)
+        except (OSError, ValueError):
+            self.signals.done.emit(self.path, False)
+            return
+        self.signals.done.emit(self.path, True)
+
+
 class AnalysisPanel(QWidget):
     """Graph plus its controls, mirroring the stock editor's analysis panel."""
+
+    #: Highest gain of the whole chain at the selected rate, in dB.
+    peakChanged = Signal(float)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._lines: list = []
+        self._base_dir: str | None = None
+        self.notes: list = []
+        self._loading: set[str] = set()
+        #: IRs that could not be read; not retried until the file changes.
+        self._failed: dict[str, float] = {}
+        self._ir_signals = _IrSignals(self)
+        self._ir_signals.done.connect(self._on_ir_loaded)
 
         self.graph = ResponseGraph(self)
 
@@ -262,9 +294,12 @@ class AnalysisPanel(QWidget):
     def set_theme(self, theme) -> None:
         self.graph.set_theme(theme)
 
-    def set_lines(self, lines: list, selected_index: int | None = None) -> None:
+    def set_lines(
+        self, lines: list, selected_index: int | None = None, base_dir: str | None = None
+    ) -> None:
         self._lines = lines
         self._selected_index = selected_index
+        self._base_dir = base_dir
         self.refresh()
 
     def refresh(self) -> None:
@@ -273,9 +308,14 @@ class AnalysisPanel(QWidget):
         channels = self.channels_combo.currentData()
         stop = None if self.whole_file.isChecked() else self._selected_index
 
+        self.notes = []
         responses = analysis.compute_response(
-            self._lines, freqs, fs=fs, channels=channels, stop_index=stop
+            self._lines, freqs, fs=fs, channels=channels, stop_index=stop,
+            base_dir=self._base_dir, notes=self.notes,
         )
+        self._load_pending_irs()
+        if stop is None:
+            self.peakChanged.emit(analysis.peak_gain_db(responses))
         mode = self.mode_combo.currentText()
         if mode == MAGNITUDE:
             curves = {k: analysis.magnitude_db(v) for k, v in responses.items()}
@@ -286,3 +326,27 @@ class AnalysisPanel(QWidget):
                 k: analysis.group_delay_ms(v, freqs) for k, v in responses.items()
             }
         self.graph.set_curves(curves, freqs, mode)
+
+    def _load_pending_irs(self) -> None:
+        for kind, path in self.notes:
+            if kind != analysis.NOTE_PENDING_IR or path in self._loading:
+                continue
+            if self._failed.get(path) == _mtime(path):
+                continue
+            self._loading.add(path)
+            QThreadPool.globalInstance().start(_IrLoader(path, self._ir_signals))
+
+    def _on_ir_loaded(self, path: str, ok: bool) -> None:
+        self._loading.discard(path)
+        if ok:
+            self._failed.pop(path, None)
+            self.refresh()
+        else:
+            self._failed[path] = _mtime(path)
+
+
+def _mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return -1.0

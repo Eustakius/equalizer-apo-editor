@@ -1,4 +1,4 @@
-"""Main window: toolbar, configuration line list and analysis panel."""
+"""Main window: sidebar pages, response graph, processing chain and inspector."""
 
 from __future__ import annotations
 
@@ -6,43 +6,38 @@ import copy
 import os
 
 from PySide6.QtCore import QTimer, Qt
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
-    QCheckBox,
-    QComboBox,
     QFileDialog,
-    QFrame,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
-    QScrollArea,
+    QSizePolicy,
     QSplitter,
+    QStackedWidget,
     QToolBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from ..config.model import (
-    LINE_TYPES_BY_KEY,
-    BlankLine,
-    ConfigLine,
-    DeviceLine,
-    FilterLine,
-    PreampLine,
-)
+from .. import settings
+from ..config.model import LINE_TYPES, LINE_TYPES_BY_KEY, BlankLine, ConfigLine, DeviceLine, PreampLine
 from ..config.parser import parse_config, renumber_filters, serialize_config
 from ..paths import default_config_path, find_config_dir
 from . import icons
 from .analysispanel import AnalysisPanel
-from .linewidget import LineWidget
+from .chain import ChainFilter, ChainModel, ChainView
+from .shell import CommandPalette, Inspector, PaletteEntry, Sidebar
 from .theme import THEMES, build_stylesheet, get_theme, save_theme_preference
 
-#: Above this many lines the widget-per-line list becomes unusably slow.
-LARGE_FILE_LINES = 2000
+#: Parsing alone gets slow beyond this; the chain view itself is virtualized.
+LARGE_FILE_LINES = 100_000
 
 
 class MainWindow(QMainWindow):
@@ -51,7 +46,6 @@ class MainWindow(QMainWindow):
         self.config_dir = find_config_dir()
         self.path: str | None = None
         self.lines: list[ConfigLine] = []
-        self.widgets: list[LineWidget] = []
         self.selected_index: int | None = None
         self.dirty = False
 
@@ -62,6 +56,7 @@ class MainWindow(QMainWindow):
 
         self.current_theme = get_theme()
         icons.set_theme(self.current_theme)
+        self.pages: dict[str, int] = {}
         self._build_ui()
 
         self._instant_timer = QTimer(self)
@@ -74,157 +69,292 @@ class MainWindow(QMainWindow):
         self._analysis_timer.setInterval(60)
         self._analysis_timer.timeout.connect(self._refresh_analysis)
 
+        self._restore_layout()
         self.load(path or default_config_path())
 
     # ------------------------------------------------------------------
     # UI construction
     # ------------------------------------------------------------------
+    def _action(self, text, slot, shortcut=None, icon=None, tip="", checkable=False):
+        action = QAction(text, self)
+        if icon is not None:
+            action.setIcon(icon)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+            action.setShortcutContext(Qt.WindowShortcut)
+        action.setToolTip(f"{tip or text.replace('&', '')}"
+                          + (f" ({shortcut})" if shortcut else ""))
+        action.setCheckable(checkable)
+        if checkable:
+            action.toggled.connect(slot)
+        else:
+            action.triggered.connect(slot)
+        self.addAction(action)
+        return action
+
     def _build_ui(self) -> None:
-        self.resize(1000, 720)
+        self.resize(1280, 820)
         self.setWindowIcon(icons.app_icon())
         self.setStyleSheet(build_stylesheet(self.current_theme))
 
-        toolbar = QToolBar("Main", self)
-        toolbar.setMovable(False)
-        toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.addToolBar(toolbar)
-
-        def add_action(text, icon, shortcut, slot, tip=""):
-            action = QAction(icon, text, self)
-            if shortcut:
-                action.setShortcut(QKeySequence(shortcut))
-            action.setToolTip(f"{tip or text} ({shortcut})" if shortcut else text)
-            action.triggered.connect(slot)
-            toolbar.addAction(action)
-            return action
-
-        add_action("New", icons.new_icon(), "Ctrl+N", self.new_file)
-        add_action("Open", icons.open_icon(), "Ctrl+O", self.open_file)
-        self.save_action = add_action("Save", icons.save_icon(), "Ctrl+S", self.save)
-        add_action("Save as", icons.save_as_icon(), "Ctrl+Shift+S", self.save_as)
-        add_action(
-            "Load preset", icons.preset_icon(), "Ctrl+L", self.load_preset,
-            "Replace the current configuration with a preset, keeping this file",
+        a = self._action
+        self.new_action = a("&New", self.new_file, "Ctrl+N", icons.new_icon())
+        self.open_action = a("&Open…", self.open_file, "Ctrl+O", icons.open_icon())
+        self.save_action = a("&Save", self.save, "Ctrl+S", icons.save_icon())
+        self.save_as_action = a("Save &as…", self.save_as, "Ctrl+Shift+S", icons.save_as_icon())
+        self.preset_action = a(
+            "&Load preset…", self.load_preset, "Ctrl+L", icons.preset_icon(),
+            "Replace the configuration with a preset, keeping this file",
         )
-        add_action(
-            "Devices", icons.device_icon(), "Ctrl+D", self.open_device_selector,
-            "Manage Equalizer APO installed audio devices and endpoints",
+        self.undo_action = a("&Undo", self.undo, "Ctrl+Z", icons.undo_icon())
+        self.redo_action = a("&Redo", self.redo, "Ctrl+Y", icons.redo_icon())
+        self.cut_action = a("Cu&t line", self.cut_line, "Ctrl+X", icons.cut_icon())
+        self.copy_action = a("&Copy line", self.copy_line, "Ctrl+C", icons.copy_icon())
+        self.paste_action = a("&Paste lines", self.paste_line, "Ctrl+V", icons.paste_icon())
+        self.duplicate_action = a("&Duplicate line", lambda: self._chain_command(
+            "duplicate", self._current_row()), "Ctrl+D")
+        self.delete_action = a("De&lete line", self.remove_selected, "Ctrl+Delete")
+        self.add_filter_action = a(
+            "Add &filter", lambda: self.add_line("filter"), "Ctrl+Return",
+            icons.add_icon(), "Add a filter after the selected line",
         )
-        toolbar.addSeparator()
-
-        self.undo_action = add_action("Undo", icons.undo_icon(), "Ctrl+Z", self.undo)
-        self.redo_action = add_action("Redo", icons.redo_icon(), "Ctrl+Y", self.redo)
-        toolbar.addSeparator()
-
-        add_action("Cut", icons.cut_icon(), "Ctrl+X", self.cut_line)
-        add_action("Copy", icons.copy_icon(), "Ctrl+C", self.copy_line)
-        add_action("Paste", icons.paste_icon(), "Ctrl+V", self.paste_line)
-        toolbar.addSeparator()
-
-        add_action(
-            "Add filter", icons.add_icon(), "Ctrl+Return",
-            lambda: self.add_line("filter"), "Add a filter after the selected line",
+        self.find_action = a("&Find in chain", self._focus_search, "Ctrl+F", icons.search_icon())
+        self.palette_action = a(
+            "Command &palette…", self.show_palette, "Ctrl+K", icons.search_icon(),
+            "Find any command, preset or headphone",
         )
-
-        delete_action = QAction("Delete line", self)
-        delete_action.setShortcut(QKeySequence("Ctrl+Delete"))
-        delete_action.triggered.connect(self.remove_selected)
-        self.addAction(delete_action)
-        toolbar.addSeparator()
-
-        self.instant_box = QCheckBox("Instant mode", self)
-        self.instant_box.setToolTip(
-            "Write every change to the file immediately so Equalizer APO applies it live"
+        self.instant_action = a(
+            "&Instant mode", self._on_instant_toggled, None, None,
+            "Write every change to the file immediately so Equalizer APO applies it live",
+            checkable=True,
         )
-        self.instant_box.setChecked(True)
-        toolbar.addWidget(self.instant_box)
-
-        self.analysis_box = QCheckBox("Analysis panel", self)
-        self.analysis_box.setChecked(True)
-        self.analysis_box.toggled.connect(self._toggle_analysis)
-        toolbar.addWidget(self.analysis_box)
-
-        toolbar.addSeparator()
-
-        self.theme_combo = QComboBox(self)
-        self.theme_combo.setToolTip("Switch visual theme")
-        for key, theme in THEMES.items():
-            self.theme_combo.addItem(theme.name, key)
-        self.theme_combo.setCurrentIndex(
-            self.theme_combo.findData(self.current_theme.key)
+        self.instant_action.setChecked(True)
+        self.graph_action = a("Show &graph", self._toggle_analysis, None, None, checkable=True)
+        self.graph_action.setChecked(True)
+        self.devices_action = a(
+            "&Devices…", self.open_device_selector, None, icons.device_icon(),
+            "Install Equalizer APO on audio devices",
         )
-        self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
-        toolbar.addWidget(self.theme_combo)
+        self.quit_action = a("E&xit", self.close, "Ctrl+Q")
 
-        # -- central area ------------------------------------------------
-        self.list_container = QWidget()
-        self.list_layout = QVBoxLayout(self.list_container)
-        self.list_layout.setContentsMargins(6, 6, 6, 6)
-        self.list_layout.setSpacing(2)
-        self.list_layout.addStretch(1)
+        self._build_menus()
+        self._build_topbar()
 
-        self.add_button = QToolButton(self)
-        self.add_button.setIcon(icons.add_icon())
-        self.add_button.setText(" Add line")
-        self.add_button.setPopupMode(QToolButton.InstantPopup)
-        self.add_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self._build_add_menu()
+        # -- pages ---------------------------------------------------------
+        self.sidebar = Sidebar(self)
+        self.stack = QStackedWidget(self)
+        self.sidebar.pageChanged.connect(self.stack.setCurrentIndex)
+        self.add_page("editor", "Editor", icons.eq_icon(), self._build_editor_page())
 
-        add_row = QWidget()
-        add_row_layout = QVBoxLayout(add_row)
-        add_row_layout.setContentsMargins(6, 0, 6, 6)
-        add_row_layout.addWidget(self.add_button, 0, Qt.AlignLeft)
-
-        inner = QWidget()
-        inner_layout = QVBoxLayout(inner)
-        inner_layout.setContentsMargins(0, 0, 0, 0)
-        inner_layout.setSpacing(0)
-        inner_layout.addWidget(self.list_container)
-        inner_layout.addWidget(add_row)
-        inner_layout.addStretch(1)
-
-        self.scroll = QScrollArea(self)
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setWidget(inner)
-        self.scroll.setFrameShape(QFrame.NoFrame)
-
-        self.analysis = AnalysisPanel(self)
-
-        self.splitter = QSplitter(Qt.Vertical, self)
-        self.splitter.addWidget(self.scroll)
-        self.splitter.addWidget(self.analysis)
-        self.splitter.setStretchFactor(0, 3)
-        self.splitter.setStretchFactor(1, 2)
-        self.splitter.setSizes([440, 280])
-        self.setCentralWidget(self.splitter)
+        central = QWidget(self)
+        layout = QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.sidebar)
+        layout.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
 
         self.status_label = QLabel("", self)
         self.statusBar().addWidget(self.status_label, 1)
+        self.count_label = QLabel("", self)
+        self.statusBar().addPermanentWidget(self.count_label)
 
-    def _on_theme_changed(self) -> None:
-        key = self.theme_combo.currentData()
-        self.apply_theme(key)
+        self.palette = CommandPalette(self._palette_entries, self)
 
+    def _build_menus(self) -> None:
+        bar = self.menuBar()
+        file_menu = bar.addMenu("&File")
+        for action in (self.new_action, self.open_action, self.save_action,
+                       self.save_as_action, None, self.preset_action, None,
+                       self.quit_action):
+            file_menu.addSeparator() if action is None else file_menu.addAction(action)
+        self.file_menu = file_menu
+
+        edit = bar.addMenu("&Edit")
+        for action in (self.undo_action, self.redo_action, None, self.cut_action,
+                       self.copy_action, self.paste_action, self.duplicate_action,
+                       self.delete_action, None, self.add_filter_action):
+            edit.addSeparator() if action is None else edit.addAction(action)
+        add_menu = edit.addMenu("Add &line")
+        self._fill_add_menu(add_menu)
+        edit.addSeparator()
+        edit.addAction(self.find_action)
+        self.edit_menu = edit
+
+        view = bar.addMenu("&View")
+        view.addAction(self.graph_action)
+        view.addAction(self.palette_action)
+        theme_menu = view.addMenu("&Theme")
+        group = QActionGroup(self)
+        for key, theme in THEMES.items():
+            action = theme_menu.addAction(theme.name)
+            action.setCheckable(True)
+            action.setChecked(key == self.current_theme.key)
+            action.triggered.connect(lambda _c=False, k=key: self.apply_theme(k))
+            group.addAction(action)
+        self.view_menu = view
+
+        tools = bar.addMenu("&Tools")
+        tools.addAction(self.devices_action)
+        self.tools_menu = tools
+
+        self.help_menu = bar.addMenu("&Help")
+
+    def _fill_add_menu(self, menu: QMenu) -> None:
+        for cls in LINE_TYPES:
+            menu.addAction(cls.display_name).triggered.connect(
+                lambda _c=False, k=cls.key: self.add_line(k)
+            )
+
+    def _build_topbar(self) -> None:
+        bar = QToolBar("Main", self)
+        bar.setObjectName("topbar")
+        bar.setMovable(False)
+        bar.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        self.addToolBar(bar)
+        self.topbar = bar
+
+        for action in (self.save_action, self.undo_action, self.redo_action):
+            bar.addAction(action)
+        bar.addSeparator()
+
+        self.add_button = QToolButton(self)
+        self.add_button.setDefaultAction(self.add_filter_action)
+        self.add_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.add_button.setPopupMode(QToolButton.MenuButtonPopup)
+        add_menu = QMenu(self)
+        self._fill_add_menu(add_menu)
+        self.add_button.setMenu(add_menu)
+        bar.addWidget(self.add_button)
+        bar.addAction(self.preset_action)
+
+        spacer = QWidget(self)
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        bar.addWidget(spacer)
+        self.topbar_end = bar.addSeparator()
+
+        self.instant_button = QToolButton(self)
+        self.instant_button.setDefaultAction(self.instant_action)
+        self.instant_button.setText("Instant")
+        self.instant_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        bar.addWidget(self.instant_button)
+
+        self.peak_label = QLabel("Peak  —", self)
+        self.peak_label.setObjectName("peakMeter")
+        self.peak_label.setToolTip("Highest gain of the whole chain. Above 0 dB, loud audio clips.")
+        bar.addWidget(self.peak_label)
+
+        palette_button = QToolButton(self)
+        palette_button.setDefaultAction(self.palette_action)
+        bar.addWidget(palette_button)
+
+    def _build_editor_page(self) -> QWidget:
+        self.analysis = AnalysisPanel(self)
+        self.analysis.peakChanged.connect(self._on_peak)
+
+        self.chain_model = ChainModel(self)
+        self.chain_model.moveRequested.connect(self._move_rows)
+        self.chain_filter = ChainFilter(self)
+        self.chain_filter.setSourceModel(self.chain_model)
+        self.chain_view = ChainView(self.chain_model, self.chain_filter, self.current_theme, self)
+        self.chain_view.setObjectName("chain")
+        self.chain_view.selectedRowChanged.connect(self._on_row_selected)
+        self.chain_view.toggleRequested.connect(self._toggle_row)
+        self.chain_view.command.connect(self._chain_command)
+
+        self.search = QLineEdit(self)
+        self.search.setObjectName("search")
+        self.search.setPlaceholderText("Filter the chain  (Ctrl+F)")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._on_search)
+
+        heading = QLabel("PROCESSING CHAIN", self)
+        heading.setObjectName("sectionLabel")
+        chain_column = QWidget(self)
+        column = QVBoxLayout(chain_column)
+        column.setContentsMargins(8, 8, 4, 4)
+        column.setSpacing(6)
+        top = QHBoxLayout()
+        top.addWidget(heading)
+        top.addStretch(1)
+        top.addWidget(self.search, 2)
+        column.addLayout(top)
+        column.addWidget(self.chain_view, 1)
+
+        self.inspector = Inspector(self)
+        self.inspector.changed.connect(self._on_line_changed)
+        self.inspector.command.connect(self._on_command)
+
+        self.lower_splitter = QSplitter(Qt.Horizontal, self)
+        self.lower_splitter.addWidget(chain_column)
+        self.lower_splitter.addWidget(self.inspector)
+        self.lower_splitter.setStretchFactor(0, 3)
+        self.lower_splitter.setStretchFactor(1, 2)
+        self.lower_splitter.setSizes([700, 420])
+
+        self.splitter = QSplitter(Qt.Vertical, self)
+        self.splitter.addWidget(self.analysis)
+        self.splitter.addWidget(self.lower_splitter)
+        self.splitter.setStretchFactor(0, 2)
+        self.splitter.setStretchFactor(1, 3)
+        self.splitter.setSizes([330, 430])
+        return self.splitter
+
+    def add_page(self, key: str, label: str, icon, widget: QWidget, tip: str = "") -> int:
+        index = self.sidebar.add_page(label, icon, tip)
+        self.stack.addWidget(widget)
+        self.pages[key] = index
+        return index
+
+    def show_page(self, key: str) -> None:
+        index = self.pages.get(key)
+        if index is not None:
+            self.sidebar.set_current(index)
+            self.stack.setCurrentIndex(index)
+
+    # -- layout persistence --------------------------------------------
+    def _restore_layout(self) -> None:
+        geometry = settings.get_bytes("window/geometry")
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+        for key, splitter in (("window/split", self.splitter),
+                              ("window/lowerSplit", self.lower_splitter)):
+            state = settings.get_bytes(key)
+            if state is not None:
+                splitter.restoreState(state)
+        self.instant_action.setChecked(settings.get_bool("editor/instant", True))
+        self.graph_action.setChecked(settings.get_bool("editor/graph", True))
+
+    def _save_layout(self) -> None:
+        settings.set("window/geometry", self.saveGeometry())
+        settings.set("window/split", self.splitter.saveState())
+        settings.set("window/lowerSplit", self.lower_splitter.saveState())
+        settings.set("editor/instant", self.instant_action.isChecked())
+        settings.set("editor/graph", self.graph_action.isChecked())
+
+    # -- theme ---------------------------------------------------------
     def apply_theme(self, key: str) -> None:
         theme = get_theme(key)
         self.current_theme = theme
         icons.set_theme(theme)
         self.setStyleSheet(build_stylesheet(theme))
         self.analysis.set_theme(theme)
+        self.chain_view.set_theme(theme)
         save_theme_preference(key)
-        self.add_button.setIcon(icons.add_icon())
-        if self.selected_index is not None and 0 <= self.selected_index < len(self.widgets):
-            self.widgets[self.selected_index].set_selected(True)
+        self._refresh_icons()
 
-    def _build_add_menu(self) -> None:
-        from PySide6.QtWidgets import QMenu
-
-        menu = QMenu(self)
-        for key, cls in LINE_TYPES_BY_KEY.items():
-            menu.addAction(cls.display_name).triggered.connect(
-                lambda _checked=False, k=key: self.add_line(k)
-            )
-        self.add_button.setMenu(menu)
+    def _refresh_icons(self) -> None:
+        for action, icon in (
+            (self.new_action, icons.new_icon), (self.open_action, icons.open_icon),
+            (self.save_action, icons.save_icon), (self.save_as_action, icons.save_as_icon),
+            (self.preset_action, icons.preset_icon), (self.undo_action, icons.undo_icon),
+            (self.redo_action, icons.redo_icon), (self.cut_action, icons.cut_icon),
+            (self.copy_action, icons.copy_icon), (self.paste_action, icons.paste_icon),
+            (self.add_filter_action, icons.add_icon), (self.find_action, icons.search_icon),
+            (self.palette_action, icons.search_icon), (self.devices_action, icons.device_icon),
+        ):
+            action.setIcon(icon())
+        self.sidebar.set_icon(self.pages["editor"], icons.eq_icon())
 
     # ------------------------------------------------------------------
     # File handling
@@ -250,9 +380,8 @@ class MainWindow(QMainWindow):
             answer = QMessageBox.warning(
                 self,
                 "Large file",
-                f"{os.path.basename(path)} has {line_count:,} lines.\n\n"
-                "Building an editor row for each one will make the window very "
-                "slow. Open it anyway?",
+                f"{os.path.basename(path)} has {line_count:,} lines and will take a "
+                "while to parse. Open it anyway?",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
@@ -293,37 +422,43 @@ class MainWindow(QMainWindow):
         if path:
             self.load(path)
 
+    def presets_dir(self) -> str:
+        presets = os.path.join(self.config_dir, "Presets")
+        return presets if os.path.isdir(presets) else self.config_dir
+
     def load_preset(self) -> None:
         """Pull a preset's contents into the file currently being edited.
 
         Unlike Open, this keeps the current path, so with instant mode on the
         preset lands in config.txt and Equalizer APO applies it immediately.
         """
-        presets = os.path.join(self.config_dir, "Presets")
-        start = presets if os.path.isdir(presets) else self.config_dir
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Load preset into the current configuration",
-            start,
+            self.presets_dir(),
             "Configuration files (*.txt);;All files (*.*)",
         )
-        if not path:
-            return
+        if path:
+            self.load_preset_path(path)
+
+    def load_preset_path(self, path: str) -> None:
         try:
             with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
                 text = handle.read()
         except OSError as error:
             QMessageBox.critical(self, "Load preset", f"Could not read it:\n{error}")
             return
+        self.replace_lines(parse_config(text), f"Loaded {os.path.basename(path)}")
 
-        self.lines = parse_config(text)
+    def replace_lines(self, lines: list[ConfigLine], message: str = "") -> None:
+        """Swap the whole chain (preset, import, AutoEQ) as one undoable edit."""
+        self.lines = lines
         self.selected_index = None
         self._rebuild_list()
         self._commit()
-        target = os.path.basename(self.path) if self.path else "the configuration"
-        self.statusBar().showMessage(
-            f"Loaded {os.path.basename(path)} into {target}", 6000
-        )
+        if message:
+            target = os.path.basename(self.path) if self.path else "the configuration"
+            self.statusBar().showMessage(f"{message} into {target}", 6000)
 
     def save(self) -> bool:
         if not self.path:
@@ -338,7 +473,8 @@ class MainWindow(QMainWindow):
         # Renumbering can change the text, so re-baseline the undo snapshot.
         self._snapshot = serialize_config(self.lines)
         self._set_dirty(False)
-        self._sync_filter_numbers()
+        self.chain_model.refresh_all()
+        self.inspector.refresh()
         return True
 
     def save_as(self) -> bool:
@@ -352,8 +488,8 @@ class MainWindow(QMainWindow):
             return False
         self.path = path
         self.config_dir = os.path.dirname(os.path.abspath(path))
-        for widget in self.widgets:
-            widget.config_dir = self.config_dir
+        if self.inspector.line_widget is not None:
+            self.inspector.line_widget.config_dir = self.config_dir
         return self.save()
 
     def _confirm_discard(self) -> bool:
@@ -374,116 +510,140 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._confirm_discard():
+            self._save_layout()
             event.accept()
         else:
             event.ignore()
 
     # ------------------------------------------------------------------
-    # Line list
+    # Chain
     # ------------------------------------------------------------------
     def _rebuild_list(self) -> None:
-        for widget in self.widgets:
-            self.list_layout.removeWidget(widget)
-            widget.deleteLater()
-        self.widgets.clear()
-
-        for index, line in enumerate(self.lines):
-            widget = LineWidget(line, self.config_dir, self)
-            widget.changed.connect(self._on_line_changed)
-            widget.command.connect(self._on_command)
-            widget.selected.connect(self._on_selected)
-            self.list_layout.insertWidget(index, widget)
-            self.widgets.append(widget)
-
-        self._sync_filter_numbers()
-        self._update_selection()
+        """The structure of `self.lines` changed: refresh view and inspector."""
+        self.chain_model.set_lines(self.lines)
+        if self.selected_index is not None and self.selected_index >= len(self.lines):
+            self.selected_index = len(self.lines) - 1 if self.lines else None
+        index = self.selected_index if self.selected_index is not None else -1
+        self.chain_view.blockSignals(True)
+        self.chain_view.select_source_row(index)
+        self.chain_view.blockSignals(False)
+        self._show_in_inspector()
         self._schedule_analysis()
         self._update_title()
 
-    def _sync_filter_numbers(self) -> None:
-        index = 1
-        for line in self.lines:
-            if isinstance(line, FilterLine):
-                line.index = index
-                index += 1
-        for widget in self.widgets:
-            widget.refresh_filter_number()
+    def _show_in_inspector(self) -> None:
+        line = self.lines[self.selected_index] if self.selected_index is not None else None
+        self.inspector.show_line(line, self.config_dir)
 
-    def _on_selected(self, widget: LineWidget) -> None:
-        if widget in self.widgets:
-            self.selected_index = self.widgets.index(widget)
-            self._update_selection()
-            self._schedule_analysis()
+    def _current_row(self) -> int:
+        return self.selected_index if self.selected_index is not None else -1
 
-    def _update_selection(self) -> None:
-        if self.selected_index is not None and self.selected_index >= len(self.widgets):
-            self.selected_index = len(self.widgets) - 1 if self.widgets else None
-        for index, widget in enumerate(self.widgets):
-            widget.set_selected(index == self.selected_index)
+    def _on_row_selected(self, row: int) -> None:
+        self.selected_index = row if row >= 0 else None
+        self._show_in_inspector()
+        self._schedule_analysis()
+
+    def _on_search(self, text: str) -> None:
+        self.chain_filter.set_text(text)
+        self.chain_view.select_source_row(self._current_row())
+
+    def _focus_search(self) -> None:
+        self.show_page("editor")
+        self.search.setFocus()
+        self.search.selectAll()
 
     def _on_line_changed(self) -> None:
+        """The inspector edited the selected line."""
+        self.chain_model.refresh_row(self._current_row())
         self._commit()
 
-    def _on_command(self, command: str, widget: LineWidget) -> None:
-        index = self.widgets.index(widget) if widget in self.widgets else None
-        if index is None:
+    def _on_command(self, command: str, _widget=None) -> None:
+        """A command from the inspector, about the selected line."""
+        self._chain_command(command, self._current_row())
+
+    def _toggle_row(self, row: int) -> None:
+        if not 0 <= row < len(self.lines):
+            return
+        self.lines[row].enabled = not self.lines[row].enabled
+        self.chain_model.refresh_row(row)
+        if row == self.selected_index:
+            self.inspector.refresh()
+        self._commit()
+
+    def _chain_command(self, command: str, row: int) -> None:
+        lines = self.lines
+        valid = 0 <= row < len(lines)
+
+        if command.startswith("insert:"):
+            self._insert(LINE_TYPES_BY_KEY[command.split(":", 1)[1]](), row)
+            return
+        if not valid:
+            return
+        if command == "toggle":
+            self._toggle_row(row)
             return
 
         if command.startswith("change-type:"):
-            key = command.split(":", 1)[1]
-            self.lines[index] = LINE_TYPES_BY_KEY[key]()
+            lines[row] = LINE_TYPES_BY_KEY[command.split(":", 1)[1]]()
         elif command == "insert-above":
-            self.lines.insert(index, BlankLine())
+            lines.insert(row, BlankLine())
         elif command == "insert-below":
-            self.lines.insert(index + 1, BlankLine())
+            lines.insert(row + 1, BlankLine())
+            row += 1
         elif command == "duplicate":
-            self.lines.insert(index + 1, copy.deepcopy(self.lines[index]))
+            lines.insert(row + 1, copy.deepcopy(lines[row]))
+            row += 1
         elif command == "remove":
-            del self.lines[index]
-        elif command == "move-up" and index > 0:
-            self.lines[index - 1], self.lines[index] = (
-                self.lines[index],
-                self.lines[index - 1],
-            )
-            self.selected_index = index - 1
-        elif command == "move-down" and index < len(self.lines) - 1:
-            self.lines[index + 1], self.lines[index] = (
-                self.lines[index],
-                self.lines[index + 1],
-            )
-            self.selected_index = index + 1
+            del lines[row]
+            row = min(row, len(lines) - 1)
+        elif command == "move-up" and row > 0:
+            lines[row - 1], lines[row] = lines[row], lines[row - 1]
+            row -= 1
+        elif command == "move-down" and row < len(lines) - 1:
+            lines[row + 1], lines[row] = lines[row], lines[row + 1]
+            row += 1
+        else:
+            return
 
+        self.selected_index = row if row >= 0 else None
+        self._rebuild_list()
+        self._commit()
+
+    def _move_rows(self, rows: list[int], destination: int) -> None:
+        """Drag and drop: move `rows` so they land before `destination`."""
+        rows = [r for r in sorted(set(rows)) if 0 <= r < len(self.lines)]
+        if not rows:
+            return
+        moving = [self.lines[r] for r in rows]
+        for r in reversed(rows):
+            del self.lines[r]
+        destination -= sum(1 for r in rows if r < destination)
+        destination = max(0, min(destination, len(self.lines)))
+        self.lines[destination:destination] = moving
+        self.selected_index = destination
+        self._rebuild_list()
+        self._commit()
+
+    def _insert(self, line: ConfigLine, after_row: int | None = None) -> None:
+        if after_row is None or after_row < 0:
+            after_row = self.selected_index if self.selected_index is not None else len(self.lines) - 1
+        insert_at = min(after_row + 1, len(self.lines))
+        self.lines.insert(insert_at, line)
+        self.selected_index = insert_at
         self._rebuild_list()
         self._commit()
 
     def add_line(self, key: str) -> None:
-        line = LINE_TYPES_BY_KEY[key]()
-        insert_at = (
-            self.selected_index + 1 if self.selected_index is not None else len(self.lines)
-        )
-        self.lines.insert(insert_at, line)
-        self.selected_index = insert_at
-        self._rebuild_list()
-        self._commit()
+        self._insert(LINE_TYPES_BY_KEY[key]())
 
     def remove_selected(self) -> None:
-        if self.selected_index is None:
-            return
-        del self.lines[self.selected_index]
-        self._rebuild_list()
-        self._commit()
+        if self.selected_index is not None:
+            self._chain_command("remove", self.selected_index)
 
     def insert_device_line(self, name: str, guid: str) -> None:
         """Insert a Device directive locked to the specified endpoint."""
         pattern = f'"{name}" {guid}' if name else guid
-        line = DeviceLine(patterns=pattern)
-        insert_at = (
-            self.selected_index + 1 if self.selected_index is not None else len(self.lines)
-        )
-        self.lines.insert(insert_at, line)
-        self.selected_index = insert_at
-        self._rebuild_list()
-        self._commit()
+        self._insert(DeviceLine(patterns=pattern))
 
     def open_device_selector(self) -> None:
         """Open the Equalizer APO device manager & configurator dialog."""
@@ -523,9 +683,7 @@ class MainWindow(QMainWindow):
         if self.selected_index is None:
             return
         QApplication.clipboard().setText(self.lines[self.selected_index].to_text())
-        del self.lines[self.selected_index]
-        self._rebuild_list()
-        self._commit()
+        self._chain_command("remove", self.selected_index)
 
     def paste_line(self) -> None:
         editor = self._focused_text_editor()
@@ -563,7 +721,8 @@ class MainWindow(QMainWindow):
 
         self._update_undo_actions()
         self._schedule_analysis()
-        if self.instant_box.isChecked():
+        self._update_counts()
+        if self.instant_action.isChecked():
             self._instant_timer.start()
 
     def _restore(self, text: str) -> None:
@@ -573,7 +732,7 @@ class MainWindow(QMainWindow):
         self._set_dirty(True)
         self._update_undo_actions()
         self._schedule_analysis()
-        if self.instant_box.isChecked():
+        if self.instant_action.isChecked():
             self._instant_timer.start()
 
     def undo(self) -> None:
@@ -596,19 +755,36 @@ class MainWindow(QMainWindow):
     # Analysis, status, instant mode
     # ------------------------------------------------------------------
     def _toggle_analysis(self, visible: bool) -> None:
+        if not hasattr(self, "analysis"):
+            return  # the action is checked while the window is being built
         self.analysis.setVisible(visible)
         if visible:
             self._schedule_analysis()
 
     def _schedule_analysis(self) -> None:
-        if self.analysis_box.isChecked():
-            self._analysis_timer.start()
+        self._analysis_timer.start()
 
     def _refresh_analysis(self) -> None:
-        self.analysis.set_lines(self.lines, self.selected_index)
+        self.analysis.set_lines(self.lines, self.selected_index, self.config_dir)
+
+    def _on_peak(self, peak: float) -> None:
+        if peak > 0.05:
+            state, text = "clip", f"Peak {peak:+.1f} dB"
+        elif peak > -1.0:
+            state, text = "warn", f"Peak {peak:+.1f} dB"
+        else:
+            state, text = "ok", f"Peak {peak:+.1f} dB"
+        self.peak_label.setText(text)
+        self.peak_label.setProperty("state", state)
+        self.peak_label.style().unpolish(self.peak_label)
+        self.peak_label.style().polish(self.peak_label)
+
+    def _on_instant_toggled(self, enabled: bool) -> None:
+        if enabled and self.dirty:
+            self._instant_timer.start()
 
     def _instant_save(self) -> None:
-        if self.path:
+        if self.path and self.instant_action.isChecked():
             self.save()
 
     def _set_dirty(self, dirty: bool) -> None:
@@ -620,3 +796,61 @@ class MainWindow(QMainWindow):
         marker = "*" if self.dirty else ""
         self.setWindowTitle(f"{name}{marker} - Configuration Editor")
         self.status_label.setText(self.path or "No file")
+        self._update_counts()
+
+    def _update_counts(self) -> None:
+        filters = sum(1 for line in self.lines if line.key == "filter" and line.enabled)
+        self.count_label.setText(f"{len(self.lines)} lines · {filters} active filters")
+
+    # ------------------------------------------------------------------
+    # Command palette
+    # ------------------------------------------------------------------
+    def show_palette(self) -> None:
+        self.palette.open()
+
+    def _palette_entries(self) -> list[PaletteEntry]:
+        entries: list[PaletteEntry] = []
+        seen: set[str] = set()
+
+        def walk(menu: QMenu, prefix: str) -> None:
+            for action in menu.actions():
+                if action.menu() is not None:
+                    walk(action.menu(), f"{prefix}{action.text().replace('&', '')} › ")
+                    continue
+                text = action.text().replace("&", "").split("\t")[0]
+                if not text or action.isSeparator() or not action.isEnabled():
+                    continue
+                label = prefix + text
+                if label in seen:
+                    continue
+                seen.add(label)
+                entries.append(PaletteEntry(
+                    label, action.trigger, action.shortcut().toString(),
+                ))
+
+        for menu_action in self.menuBar().actions():
+            if menu_action.menu() is not None:
+                walk(menu_action.menu(), "")
+
+        for key, index in self.pages.items():
+            label = self.sidebar.buttons[index].text()
+            entries.append(PaletteEntry(
+                f"Go to {label}", lambda k=key: self.show_page(k), "page",
+            ))
+
+        presets = self.presets_dir()
+        try:
+            names = sorted(n for n in os.listdir(presets) if n.lower().endswith(".txt"))
+        except OSError:
+            names = []
+        for name in names[:500]:
+            path = os.path.join(presets, name)
+            entries.append(PaletteEntry(
+                f"Load preset: {name[:-4]}", lambda p=path: self.load_preset_path(p), "preset",
+            ))
+        entries.extend(self.extra_palette_entries())
+        return entries
+
+    def extra_palette_entries(self) -> list[PaletteEntry]:
+        """Hook for pages that contribute searchable entries (AutoEQ models)."""
+        return []

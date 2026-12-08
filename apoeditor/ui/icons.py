@@ -272,6 +272,84 @@ def device_icon() -> QIcon:
     return _finish(pixmap, painter)
 
 
+def eq_icon() -> QIcon:
+    """Three slider tracks with knobs: the editor page."""
+    pixmap, painter = _canvas()
+    for x, knob in ((5.0, 12.5), (10.0, 6.0), (15.0, 10.0)):
+        painter.setPen(QPen(_MUTED, 1.4, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QPointF(x, 3.5), QPointF(x, 16.5))
+        painter.setPen(QPen(_ACCENT, 1.6))
+        painter.setBrush(QColor(_ACCENT))
+        painter.drawEllipse(QPointF(x, knob), 1.9, 1.9)
+    painter.setBrush(Qt.NoBrush)
+    return _finish(pixmap, painter)
+
+
+def library_icon() -> QIcon:
+    """Stacked presets: the library page."""
+    pixmap, painter = _canvas()
+    painter.drawRoundedRect(QRectF(3.5, 8.0, 13.0, 8.5), 1.5, 1.5)
+    painter.setPen(QPen(_MUTED, 1.4, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(QPointF(5.0, 5.5), QPointF(15.0, 5.5))
+    painter.drawLine(QPointF(6.5, 3.0), QPointF(13.5, 3.0))
+    painter.setPen(QPen(_ACCENT, 1.4, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(QPointF(6.5, 12.2), QPointF(13.5, 12.2))
+    return _finish(pixmap, painter)
+
+
+def headphones_icon() -> QIcon:
+    """Headband and cups: the AutoEQ page."""
+    pixmap, painter = _canvas()
+    band = QPainterPath()
+    band.arcMoveTo(QRectF(3.5, 3.0, 13.0, 13.0), 180)
+    band.arcTo(QRectF(3.5, 3.0, 13.0, 13.0), 180, -180)
+    painter.drawPath(band)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(_ACCENT))
+    painter.drawRoundedRect(QRectF(2.5, 10.0, 4.0, 6.5), 1.5, 1.5)
+    painter.drawRoundedRect(QRectF(13.5, 10.0, 4.0, 6.5), 1.5, 1.5)
+    return _finish(pixmap, painter)
+
+
+def health_icon(colour: str | None = None) -> QIcon:
+    """Pulse line: the health page. `colour` tints it by worst finding."""
+    pixmap, painter = _canvas()
+    painter.setPen(QPen(QColor(colour) if colour else _ACCENT, 1.6,
+                        Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    path = QPainterPath()
+    path.moveTo(2.5, 10.5)
+    path.lineTo(6.0, 10.5)
+    path.lineTo(8.0, 5.0)
+    path.lineTo(11.0, 15.5)
+    path.lineTo(13.0, 9.0)
+    path.lineTo(14.5, 10.5)
+    path.lineTo(17.5, 10.5)
+    painter.drawPath(path)
+    return _finish(pixmap, painter)
+
+
+def bypass_icon() -> QIcon:
+    """A signal path with a switch lifted: bypass."""
+    pixmap, painter = _canvas()
+    painter.drawLine(QPointF(2.5, 12.5), QPointF(7.0, 12.5))
+    painter.drawLine(QPointF(13.0, 12.5), QPointF(17.5, 12.5))
+    painter.setPen(QPen(_ACCENT, 1.7, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(QPointF(7.0, 12.5), QPointF(12.5, 6.5))
+    painter.setBrush(QColor(_INK))
+    painter.drawEllipse(QPointF(7.0, 12.5), 1.4, 1.4)
+    painter.drawEllipse(QPointF(13.0, 12.5), 1.4, 1.4)
+    painter.setBrush(Qt.NoBrush)
+    return _finish(pixmap, painter)
+
+
+def search_icon() -> QIcon:
+    pixmap, painter = _canvas()
+    painter.drawEllipse(QRectF(3.5, 3.5, 9.0, 9.0))
+    painter.setPen(QPen(_ACCENT, 2.0, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(QPointF(11.5, 11.5), QPointF(16.0, 16.0))
+    return _finish(pixmap, painter)
+
+
 #: Equaliser bars for app badge
 _BARS = [
     (0.46, "#38bdf8"),

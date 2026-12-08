@@ -8,7 +8,7 @@ Read this file first when resuming.
 - [x] Phase 1 — core modules: `dsp/analysis.py` (Copy, Include, If, section cache, auto preamp),
   `dsp/convolution.py`, `autoeq.py`, `formats/`, `backup.py`, `health.py`, `settings.py`,
   `paths.resource_path/registry_values`; tests `test_chain`, `test_ir_response`, `test_formats`
-- [ ] Phase 2 — UI shell redesign
+- [x] Phase 2 — UI shell redesign: menu bar + slim top bar, sidebar (`ui/shell.py`), virtualized chain (`ui/chain.py`), inspector (LineWidget form mode), command palette (Ctrl+K), peak meter; test `test_gui_chain`
 - [ ] Phase 3 — interactive graph
 - [ ] Phase 4 — workflow features
 - [ ] Phase 5 — Health page

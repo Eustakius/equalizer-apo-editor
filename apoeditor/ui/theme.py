@@ -10,7 +10,6 @@ Supports dynamic live switching between rich pro audio palettes:
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
 import os
 
 from PySide6.QtCore import QPointF, Qt
@@ -45,6 +44,10 @@ class Theme:
     plot_major_grid: str
     plot_zero_line: str
     curve_colors: list[str]
+    #: Status colours: healthy, attention, clipping/error.
+    good: str = "#22c55e"
+    warn: str = "#f59e0b"
+    danger: str = "#ef4444"
 
 
 THEMES: dict[str, Theme] = {
@@ -230,10 +233,6 @@ THEMES: dict[str, Theme] = {
     ),
 }
 
-_SETTINGS_FILE = os.path.join(
-    os.path.expanduser("~"), ".apoeditor_theme.json"
-)
-
 
 def get_theme(key: str | None = None) -> Theme:
     """Return theme by key, falling back to oled_black."""
@@ -243,31 +242,24 @@ def get_theme(key: str | None = None) -> Theme:
 
 
 def load_theme_preference() -> str:
-    """Load saved theme preference or default to oled_black."""
-    try:
-        if os.path.isfile(_SETTINGS_FILE):
-            with open(_SETTINGS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return data.get("theme", "oled_black")
-    except Exception:
-        pass
-    return "oled_black"
+    """Saved theme key, or oled_black."""
+    from .. import settings
+
+    key = settings.theme()
+    return key if key in THEMES else "oled_black"
 
 
 def save_theme_preference(key: str) -> None:
-    """Save user theme choice."""
-    try:
-        with open(_SETTINGS_FILE, "w", encoding="utf-8") as f:
-            json.dump({"theme": key}, f)
-    except Exception:
-        pass
+    from .. import settings
+
+    settings.set_theme(key)
 
 
 def generate_theme_assets(theme: Theme) -> dict[str, str]:
     """Generate dynamic vector asset PNGs for checkboxes and controls."""
-    assets_dir = os.path.join(
-        os.path.dirname(__file__), "assets", theme.key
-    )
+    # Generated per user: the install folder may be read-only (Program Files).
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    assets_dir = os.path.join(base, "ApoEditor", "theme-assets", theme.key)
     os.makedirs(assets_dir, exist_ok=True)
 
     check_file = os.path.join(assets_dir, "check.png")
@@ -758,6 +750,160 @@ QPushButton:hover {{
 QPushButton:pressed {{
     background-color: {theme.bg_row_selected};
     color: {theme.accent};
+}}
+
+QPushButton:default, QPushButton#primary {{
+    background-color: {theme.accent_deep};
+    border-color: {theme.accent};
+    color: #ffffff;
+}}
+
+QPushButton:disabled {{
+    color: {theme.text_muted};
+    border-color: {theme.border_muted};
+}}
+
+/* --- Menu bar --- */
+QMenuBar {{
+    background-color: {theme.bg_toolbar};
+    color: {theme.text_secondary};
+    border-bottom: 1px solid {theme.border_muted};
+    padding: 1px 4px;
+}}
+
+QMenuBar::item {{
+    padding: 4px 10px;
+    border-radius: 4px;
+    background: transparent;
+}}
+
+QMenuBar::item:selected {{
+    background-color: {theme.bg_row_hover};
+    color: {theme.text_primary};
+}}
+
+/* --- Sidebar navigation --- */
+QWidget#sidebar {{
+    background-color: {theme.bg_toolbar};
+    border-right: 1px solid {theme.border_muted};
+}}
+
+QWidget#sidebar QToolButton {{
+    color: {theme.text_muted};
+    border: none;
+    border-left: 2px solid transparent;
+    border-radius: 0px;
+    padding: 8px 2px 6px 2px;
+    font-size: 10px;
+    font-weight: 600;
+}}
+
+QWidget#sidebar QToolButton:hover {{
+    color: {theme.text_primary};
+    background-color: {theme.bg_row_hover};
+}}
+
+QWidget#sidebar QToolButton:checked {{
+    color: {theme.accent_highlight};
+    border-left: 2px solid {theme.accent};
+    background-color: {theme.bg_row_selected};
+}}
+
+/* --- Chain, inspector, pages --- */
+QListView#chain {{
+    background-color: {theme.bg_window};
+    border: none;
+    outline: none;
+}}
+
+QWidget#inspector, QWidget#page {{
+    background-color: {theme.bg_panel};
+}}
+
+QWidget#inspector LineWidget,
+QWidget#inspector QScrollArea,
+QWidget#inspector QScrollArea > QWidget > QWidget {{
+    background-color: transparent;
+    border: none;
+}}
+
+QLabel#title {{
+    color: {theme.text_primary};
+    font-size: 15px;
+    font-weight: 600;
+}}
+
+QLabel#subtitle {{
+    color: {theme.text_muted};
+    font-size: 11px;
+}}
+
+QLabel#sectionLabel {{
+    color: {theme.text_muted};
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}}
+
+QLineEdit#search {{
+    border-radius: 13px;
+    padding: 3px 12px;
+    font-family: "Segoe UI", sans-serif;
+}}
+
+QLabel#peakMeter {{
+    font-family: Consolas, "Cascadia Code", monospace;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid {theme.border_default};
+}}
+
+QLabel#peakMeter[state="ok"] {{ color: {theme.good}; }}
+QLabel#peakMeter[state="warn"] {{ color: {theme.warn}; border-color: {theme.warn}; }}
+QLabel#peakMeter[state="clip"] {{ color: #ffffff; background-color: {theme.danger}; border-color: {theme.danger}; }}
+
+QToolButton:checked {{
+    background-color: {theme.bg_row_selected};
+    color: {theme.accent_highlight};
+    border: 1px solid {theme.accent};
+}}
+
+QToolButton#bypass:checked {{
+    background-color: {theme.warn};
+    color: #000000;
+    border-color: {theme.warn};
+}}
+
+/* --- Command palette --- */
+QDialog#palette {{
+    background-color: {theme.bg_panel};
+    border: 1px solid {theme.border_hover};
+    border-radius: 8px;
+}}
+
+QDialog#palette QLineEdit {{
+    font-family: "Segoe UI", sans-serif;
+    font-size: 14px;
+    padding: 6px 10px;
+}}
+
+QListWidget {{
+    background-color: {theme.bg_panel};
+    color: {theme.text_primary};
+    border: none;
+    outline: none;
+}}
+
+QListWidget::item {{
+    padding: 5px 8px;
+    border-radius: 4px;
+}}
+
+QListWidget::item:selected {{
+    background-color: {theme.bg_row_selected};
+    color: {theme.accent_highlight};
 }}
 """
 
