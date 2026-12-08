@@ -1,0 +1,7 @@
+-r requirements.txt
+
+# Optional Pro features (Measure page): live spectrum analyzer and microphone
+# measurement. numpy does the FFTs; soundcard records WASAPI loopback and
+# microphones without a compiled extension of its own.
+numpy>=2.0
+soundcard>=0.4.6

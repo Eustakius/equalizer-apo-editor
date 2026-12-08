@@ -342,6 +342,20 @@ def bypass_icon() -> QIcon:
     return _finish(pixmap, painter)
 
 
+def measure_icon() -> QIcon:
+    """Measurement microphone: the Measure page."""
+    pixmap, painter = _canvas()
+    painter.drawRoundedRect(QRectF(7.0, 2.5, 6.0, 9.5), 3.0, 3.0)
+    path = QPainterPath()
+    path.arcMoveTo(QRectF(4.5, 5.0, 11.0, 9.5), 180)
+    path.arcTo(QRectF(4.5, 5.0, 11.0, 9.5), 180, 180)
+    painter.drawPath(path)
+    painter.setPen(QPen(_ACCENT, 1.6, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(QPointF(10.0, 14.5), QPointF(10.0, 17.5))
+    painter.drawLine(QPointF(7.0, 17.5), QPointF(13.0, 17.5))
+    return _finish(pixmap, painter)
+
+
 def search_icon() -> QIcon:
     pixmap, painter = _canvas()
     painter.drawEllipse(QRectF(3.5, 3.5, 9.0, 9.0))

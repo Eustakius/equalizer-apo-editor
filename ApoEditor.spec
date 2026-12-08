@@ -7,9 +7,15 @@ PyInstaller's PySide6 hook collects the whole of Qt by default, which lands
 around 150 MB. This is a widget-only application: no QML, no 3D, no web
 engine, no networking, and the response maths is pure Python. Everything
 below is dropped because nothing in apoeditor/ imports it.
+
+ApoEditorPro.spec sets PRO and runs this file: the Pro build keeps numpy and
+soundcard for the Measure page, everything else is identical.
 """
 
 import os
+
+PRO = globals().get("PRO", False)
+NAME = "ApoEditorPro" if PRO else "ApoEditor"
 
 # Python modules never reached from apoeditor/.
 EXCLUDED_MODULES = [
@@ -28,13 +34,17 @@ EXCLUDED_MODULES = [
     "PySide6.QtSvg", "PySide6.QtSvgWidgets", "PySide6.QtSpatialAudio",
     "PySide6.QtTextToSpeech", "PySide6.QtStateMachine", "PySide6.QtConcurrent",
     # The response maths is pure Python, so no numerical stack is needed.
-    "numpy", "scipy", "matplotlib", "pandas",
+    "numpy", "soundcard", "cffi", "scipy", "matplotlib", "pandas",
     # Standard library we never touch
     # (http, email and html stay: the phone share server uses http.server.)
     "tkinter", "unittest", "pydoc", "doctest", "pdb", "sqlite3",
     "xml", "ftplib", "distutils",
     "setuptools", "pip", "lib2to3", "asyncio", "multiprocessing",
 ]
+
+if PRO:
+    # The Measure page: numpy for the FFTs, soundcard (cffi) for WASAPI capture.
+    EXCLUDED_MODULES = [m for m in EXCLUDED_MODULES if m not in ("numpy", "soundcard", "cffi")]
 
 # Shared libraries the hook drags in regardless of the module excludes.
 # opengl32sw.dll alone is ~20 MB of software OpenGL fallback that a
@@ -70,7 +80,7 @@ a = Analysis(
     binaries=[],
     # Voicings for the AutoEQ page, found through apoeditor.paths.resource_path.
     datas=[("presets", "presets")],
-    hiddenimports=[],
+    hiddenimports=["apoeditor.pro.ui", "soundcard"] if PRO else [],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -89,7 +99,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="ApoEditor",
+    name=NAME,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -104,6 +114,6 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name="ApoEditor",
+    name=NAME,
     contents_directory="lib",
 )

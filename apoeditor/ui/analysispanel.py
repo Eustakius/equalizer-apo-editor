@@ -120,6 +120,8 @@ class ResponseGraph(QWidget):
         self.contribution: list[float] | None = None
         self.baseline = 0.0
         self.overlays: list[Overlay] = []
+        #: Live analyzer spectrum in dBFS (Pro), drawn behind the curves.
+        self.live: list[float] | None = None
         #: None = automatic, otherwise the fixed +/- span in dB.
         self.fixed_span: float | None = None
         self._locked: tuple[float, float, float] | None = None
@@ -349,6 +351,9 @@ class ResponseGraph(QWidget):
         painter.drawRect(rect)
         painter.setClipRect(rect)
 
+        if self.mode == MAGNITUDE and self.live is not None and len(self.live) == len(self.freqs):
+            self._paint_live(painter, rect, low, high)
+
         if self.mode == MAGNITUDE:
             for overlay in self.overlays:
                 pen = QPen(QColor(overlay.colour), 1.3, Qt.DashLine)
@@ -412,6 +417,26 @@ class ResponseGraph(QWidget):
             else:
                 path.lineTo(point)
         return path
+
+    def _paint_live(self, painter: QPainter, rect: QRectF, low: float, high: float) -> None:
+        """The music's spectrum as a soft backdrop, its loudest band near the top.
+
+        dBFS and the EQ's relative dB are different scales, so only the
+        shape is meaningful; it is shifted to sit inside the plot.
+        """
+        shift = (high - 2.0) - max(self.live)
+        values = [v + shift for v in self.live]
+        path = self._path(values, low, high, rect)
+        fill = QPainterPath(path)
+        fill.lineTo(QPointF(rect.right(), rect.bottom()))
+        fill.lineTo(QPointF(rect.left(), rect.bottom()))
+        fill.closeSubpath()
+        colour = QColor(self.theme.text_secondary)
+        colour.setAlpha(34)
+        painter.fillPath(fill, colour)
+        colour.setAlpha(90)
+        painter.setPen(QPen(colour, 1.0))
+        painter.drawPath(path)
 
     def _paint_nodes(self, painter: QPainter, rect: QRectF, low: float, high: float) -> None:
         theme = self.theme

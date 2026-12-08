@@ -222,6 +222,15 @@ class MainWindow(QMainWindow):
         self.devices_page = DevicesPage(self)
         self.add_page("devices", "Devices", icons.device_icon(), self.devices_page.widget,
                       "Equalizer APO per device, and a preset per device")
+        from .. import pro
+
+        self.measure_page = None
+        if pro.available():
+            from ..pro.ui import MeasurePage
+
+            self.measure_page = MeasurePage(self)
+            self.add_page("measure", "Measure", icons.measure_icon(), self.measure_page.widget,
+                          "Live analyzer and microphone measurement (Pro)")
         self.health_page = HealthPage(self)
         self.add_page("health", "Health", icons.health_icon(), self.health_page.widget,
                       "Checks that Equalizer APO can actually process audio")
@@ -300,6 +309,7 @@ class MainWindow(QMainWindow):
 
         self.help_menu = bar.addMenu("&Help")
         self.help_menu.addAction(self.reference_action)
+        self.help_menu.addAction("Pro features...").triggered.connect(self._about_pro)
 
     def _fill_add_menu(self, menu: QMenu) -> None:
         for cls in LINE_TYPES:
@@ -502,8 +512,10 @@ class MainWindow(QMainWindow):
         ):
             action.setIcon(icon())
         for key, icon in (("editor", icons.eq_icon), ("library", icons.library_icon),
-                          ("autoeq", icons.headphones_icon), ("devices", icons.device_icon)):
-            self.sidebar.set_icon(self.pages[key], icon())
+                          ("autoeq", icons.headphones_icon), ("devices", icons.device_icon),
+                          ("measure", icons.measure_icon)):
+            if key in self.pages:
+                self.sidebar.set_icon(self.pages[key], icon())
         self.bypass_action.setIcon(icons.bypass_icon())
         self.set_health_badge(self._health_colour)
 
@@ -679,6 +691,8 @@ class MainWindow(QMainWindow):
             self._save_layout()
             if self.share_server is not None:
                 self.share_server.stop()
+            if self.measure_page is not None:
+                self.measure_page.shutdown()
             if self.tray is not None:
                 self.tray.shutdown()
             event.accept()
@@ -1337,6 +1351,24 @@ class MainWindow(QMainWindow):
                 "These hotkeys could not be registered (another program may own them):\n\n"
                 + "\n".join(self.tray.hotkeys.failed),
             )
+
+    def _about_pro(self) -> None:
+        from .. import pro
+
+        if pro.available():
+            QMessageBox.information(
+                self, "Pro features",
+                "The live analyzer and microphone measurement are on the Measure page.",
+            )
+            return
+        QMessageBox.information(
+            self, "Pro features",
+            "The live spectrum analyzer and microphone measurement need two extra "
+            "packages that the standard build leaves out to stay small:\n\n"
+            f"    {', '.join(pro.missing())}\n\n"
+            "Use the ApoEditorPro download, or from a source checkout run:\n\n"
+            "    .venv\\Scripts\\python -m pip install -r requirements-pro.txt",
+        )
 
     def _open_url(self, url: str) -> None:
         from PySide6.QtCore import QUrl

@@ -12,7 +12,7 @@ Read this file first when resuming.
 - [x] Phase 3 — interactive graph: nodes (drag Fc/gain, wheel Q, double-click add, right-click type), contribution shading, clip zone, hover readout, range lock, Compare overlays (snapshot, CSV via `dsp/curves.py`, preset), Auto preamp; live writes mid-drag without an undo step; test `test_gui_graph`. No bundled Harman target: no real data available, overlays come from user files
 - [x] Phase 4 — workflow features: pages (`ui/pages.py`: AutoEQ, Library + voicing layers, Devices + per-device profiles), Bypass (Ctrl+B, file restored on exit), file watcher, backups + Restore dialog, Import/Export, LAN share (`share.py`, `ShareDialog`), tray + global hotkeys (`ui/tray.py`), Preferences; tests `test_gui_workflow`, `test_share`. Tests isolate settings/backups via APOEDITOR_SETTINGS_ORG / APOEDITOR_DATA_DIR
 - [x] Phase 5 — Health page (`HealthPage` in `ui/pages.py`): background run at startup and on page open, fixes per finding, sidebar badge tint
-- [ ] Phase 6 — Pro extra
+- [x] Phase 6 — Pro extra (`apoeditor/pro/`): numpy + soundcard (sounddevice has no high-level WASAPI loopback, checked via Context7), live analyzer on the editor graph, log-sweep measurement + PEQ fit (Measure page), `requirements-pro.txt`, `ApoEditorPro.spec` (execs ApoEditor.spec with PRO=True); tests `test_pro_dsp`, `test_gui_measure` (skip when deps absent)
 - [ ] Phase 7 — CI, packaging, README (CI + packaging proposed as a separate session)
 
 APOM receiver runs in its own session in `D:\APOM`.
