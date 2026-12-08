@@ -671,6 +671,69 @@ QStatusBar {{
     font-size: 11px;
 }}
 
+/* --- Tables & Headers --- */
+QTableWidget, QTableView {{
+    background-color: {theme.bg_panel};
+    color: {theme.text_primary};
+    gridline-color: {theme.border_muted};
+    border: 1px solid {theme.border_default};
+    border-radius: 6px;
+    selection-background-color: {theme.bg_row_selected};
+    selection-color: {theme.accent};
+    outline: none;
+}}
+
+QTableWidget::item, QTableView::item {{
+    padding: 6px;
+    border-bottom: 1px solid {theme.border_muted};
+}}
+
+QTableWidget::item:selected, QTableView::item:selected {{
+    background-color: {theme.bg_row_selected};
+    color: {theme.accent_highlight};
+}}
+
+QHeaderView::section {{
+    background-color: {theme.bg_toolbar};
+    color: {theme.text_secondary};
+    padding: 6px;
+    border: none;
+    border-bottom: 1px solid {theme.border_default};
+    border-right: 1px solid {theme.border_muted};
+    font-weight: bold;
+    font-size: 11px;
+}}
+
+/* --- Tabs --- */
+QTabWidget::pane {{
+    border: 1px solid {theme.border_default};
+    border-radius: 4px;
+    background-color: {theme.bg_panel};
+}}
+
+QTabBar::tab {{
+    background-color: {theme.bg_toolbar};
+    color: {theme.text_secondary};
+    border: 1px solid {theme.border_default};
+    border-bottom: none;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    padding: 6px 14px;
+    margin-right: 2px;
+}}
+
+QTabBar::tab:selected {{
+    background-color: {theme.bg_panel};
+    color: {theme.accent};
+    border-color: {theme.border_default};
+    border-bottom: 1px solid {theme.bg_panel};
+}}
+
+QTabBar::tab:hover:!selected {{
+    background-color: {theme.bg_row_hover};
+    color: {theme.text_primary};
+}}
+
 /* --- Dialogs --- */
 QDialog {{
     background-color: {theme.bg_window};

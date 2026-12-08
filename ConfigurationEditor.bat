@@ -1,15 +1,20 @@
 @echo off
-rem Launches the configuration editor using the local virtual environment.
+rem Launches the configuration editor using standalone build or local virtual environment.
 rem Pass a config file path as an argument, or omit it to open the
 rem config.txt of the detected Equalizer APO installation.
 cd /d "%~dp0"
 
-if not exist ".venv\Scripts\pythonw.exe" (
-    echo Virtual environment not found. Run this first:
-    echo     python -m venv .venv
-    echo     .venv\Scripts\python -m pip install -r requirements.txt
-    pause
-    exit /b 1
+if exist "dist\ApoEditor\ApoEditor.exe" (
+    start "" "dist\ApoEditor\ApoEditor.exe" %*
+    exit /b 0
 )
 
-start "" ".venv\Scripts\pythonw.exe" -m apoeditor %*
+if exist ".venv\Scripts\pythonw.exe" (
+    start "" ".venv\Scripts\pythonw.exe" -m apoeditor %*
+    exit /b 0
+)
+
+echo [ERROR] ApoEditor is not installed or built yet!
+echo Please run Install.bat or Install-ApoEditor.bat first.
+pause
+exit /b 1

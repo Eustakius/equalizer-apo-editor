@@ -246,6 +246,32 @@ def add_icon() -> QIcon:
     return _finish(pixmap, painter)
 
 
+def device_icon() -> QIcon:
+    """Audio endpoint / speaker device glyph with acoustic radiating wave."""
+    pixmap, painter = _canvas()
+    # Speaker cone outline
+    path = QPainterPath()
+    path.moveTo(3.5, 7.0)
+    path.lineTo(7.0, 7.0)
+    path.lineTo(11.5, 3.5)
+    path.lineTo(11.5, 16.5)
+    path.lineTo(7.0, 13.0)
+    path.lineTo(3.5, 13.0)
+    path.closeSubpath()
+    painter.drawPath(path)
+    # Acoustic radiating waves in accent
+    painter.setPen(QPen(_ACCENT, 1.5, Qt.SolidLine, Qt.RoundCap))
+    wave1 = QPainterPath()
+    wave1.arcMoveTo(QRectF(10.5, 7.0, 5.0, 6.0), -40)
+    wave1.arcTo(QRectF(10.5, 7.0, 5.0, 6.0), -40, 80)
+    painter.drawPath(wave1)
+    wave2 = QPainterPath()
+    wave2.arcMoveTo(QRectF(12.0, 5.0, 9.0, 10.0), -40)
+    wave2.arcTo(QRectF(12.0, 5.0, 9.0, 10.0), -40, 80)
+    painter.drawPath(wave2)
+    return _finish(pixmap, painter)
+
+
 #: Equaliser bars for app badge
 _BARS = [
     (0.46, "#38bdf8"),

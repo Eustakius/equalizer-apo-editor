@@ -30,6 +30,7 @@ from ..config.model import (
     LINE_TYPES_BY_KEY,
     BlankLine,
     ConfigLine,
+    DeviceLine,
     FilterLine,
     PreampLine,
 )
@@ -104,6 +105,10 @@ class MainWindow(QMainWindow):
         add_action(
             "Load preset", icons.preset_icon(), "Ctrl+L", self.load_preset,
             "Replace the current configuration with a preset, keeping this file",
+        )
+        add_action(
+            "Devices", icons.device_icon(), "Ctrl+D", self.open_device_selector,
+            "Manage Equalizer APO installed audio devices and endpoints",
         )
         toolbar.addSeparator()
 
@@ -467,6 +472,25 @@ class MainWindow(QMainWindow):
         del self.lines[self.selected_index]
         self._rebuild_list()
         self._commit()
+
+    def insert_device_line(self, name: str, guid: str) -> None:
+        """Insert a Device directive locked to the specified endpoint."""
+        pattern = f'"{name}" {guid}' if name else guid
+        line = DeviceLine(patterns=pattern)
+        insert_at = (
+            self.selected_index + 1 if self.selected_index is not None else len(self.lines)
+        )
+        self.lines.insert(insert_at, line)
+        self.selected_index = insert_at
+        self._rebuild_list()
+        self._commit()
+
+    def open_device_selector(self) -> None:
+        """Open the Equalizer APO device manager & configurator dialog."""
+        from .deviceselectordialog import DeviceSelectorDialog
+
+        dialog = DeviceSelectorDialog(self)
+        dialog.exec()
 
     # -- clipboard -----------------------------------------------------
     def _focused_text_editor(self):
