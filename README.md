@@ -24,20 +24,40 @@ further than the original.
 
 ## Installing
 
-### Standalone build (no Python needed)
+### Installer (recommended, no Python needed)
 
-Download from the
-[latest release](https://github.com/Eustakius/equalizer-apo-editor/releases/latest):
+Download `ApoEditorPro-Setup-<version>.exe` from the
+[latest release](https://github.com/Eustakius/equalizer-apo-editor/releases/latest)
+and run it. It:
+
+- installs per user to `%LOCALAPPDATA%\Programs\ApoEditor`, without admin
+  rights, and upgrades an earlier install in place;
+- **bundles Equalizer APO 1.4.2** (the unmodified official installer) and
+  offers it only when needed: *Install* when Equalizer APO is missing, *Update*
+  when yours is older, nothing when it is current. Equalizer APO's own setup
+  then runs with administrator rights and ends in its device selector;
+- can point Equalizer APO's "Configuration Editor" Start-menu entry at this
+  editor, and puts the original back when you uninstall;
+- finds older copies of this editor on the PC and can remove them.
+
+Uninstalling the editor does not uninstall Equalizer APO; use Equalizer APO's
+own uninstaller for that. Equalizer APO is a separate GPL program; its notice
+is installed to `licenses\EqualizerAPO-NOTICE.txt`.
+
+### Portable build
 
 | Download | Size | For |
 |---|---|---|
-| `ApoEditor-win64.zip` | ~70 MB | Everything except the Measure page |
-| `ApoEditorPro-win64.zip` | ~100 MB | Adds the live analyzer and microphone measurement |
+| `ApoEditor-win64.zip` | ~30 MB | Everything except the Measure page |
+| `ApoEditorPro-win64.zip` | ~43 MB | Adds the live analyzer and microphone measurement |
 
-Extract it anywhere and run `ApoEditor.exe` (or `ApoEditorPro.exe`). It is
-unsigned, so SmartScreen warns on first run: **More info → Run anyway**.
-`SHA256SUMS.txt` on the release page lists the checksums. winget and Scoop
-manifests are in [`packaging/`](packaging/README.md).
+Extract it anywhere and run `ApoEditor.exe` (or `ApoEditorPro.exe`). Keep the
+`_internal` folder next to the exe. The portable builds need an existing
+Equalizer APO installation.
+
+Both are unsigned, so SmartScreen warns on first run: **More info → Run
+anyway**. The release notes and `SHA256SUMS.txt` list the checksums. winget
+and Scoop manifests are in [`packaging/`](packaging/README.md).
 
 ### From source
 
@@ -76,8 +96,18 @@ OpenGL fallback), which takes the build from roughly 150 MB to about 70 MB.
 With no argument the editor opens the `config.txt` of your Equalizer APO
 installation, located via the `HKLM\SOFTWARE\EqualizerAPO` registry key.
 
-This project does **not** bundle Equalizer APO. Get it from the official
-release page: <https://sourceforge.net/projects/equalizerapo/files/>
+### Building the installer
+
+Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). The bundled Equalizer
+APO installer is not in git: download `EqualizerAPO-x64-1.4.2.exe` from the
+official release page (<https://sourceforge.net/projects/equalizerapo/files/>)
+into `installer\vendor\`, then build the Pro standalone and run:
+
+```bat
+iscc /DFlavor=Pro installer\ApoEditor.iss
+```
+
+The installer lands in `dist\`.
 
 ## Features
 
@@ -295,6 +325,8 @@ coefficient formula fails in the suite rather than in someone's ears.
 
 - [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) by jthedering,
   GPLv2. This project is an independent editor and shares no code with it.
+  The installer bundles the unmodified official Equalizer APO installer; its
+  source is at <https://sourceforge.net/p/equalizerapo/code/>.
 - [AutoEQ](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen, for the
   measurement-derived corrections the example presets are decoded from.
 - [SoundCard](https://github.com/bastibe/SoundCard) by Bastian Bechtold, for
