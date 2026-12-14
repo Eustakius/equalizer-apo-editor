@@ -6,8 +6,6 @@ where the stock editor crashes on startup and useful everywhere else.
 
 ![Dragging a filter on the response graph](docs/demo.gif)
 
-![The editor](docs/screenshot.png)
-
 Built with Python and PySide6, the same Qt toolkit the stock editor uses, so
 it behaves like a native Windows application rather than an approximation.
 
