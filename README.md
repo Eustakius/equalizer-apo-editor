@@ -4,6 +4,8 @@ A replacement for Equalizer APO's `Editor.exe`: an interactive EQ graph,
 headphone corrections, presets and per-device profiles, built for machines
 where the stock editor crashes on startup and useful everywhere else.
 
+![Dragging a filter on the response graph](docs/demo.gif)
+
 ![The editor](docs/screenshot.png)
 
 Built with Python and PySide6, the same Qt toolkit the stock editor uses, so
