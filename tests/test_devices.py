@@ -66,7 +66,11 @@ def main():
     # 3. Test list_devices on active Windows system
     if os.name == "nt":
         render_devs = list_devices("Render", include_unplugged=True)
-        check("list_devices returns a non-empty list of Render devices on Windows", len(render_devs) > 0)
+        # CI runners have no audio endpoints, so only a real PC must list some.
+        if os.environ.get("CI"):
+            check("list_devices handles Render devices", isinstance(render_devs, list))
+        else:
+            check("list_devices returns a non-empty list of Render devices on Windows", len(render_devs) > 0)
         capture_devs = list_devices("Capture", include_unplugged=True)
         check("list_devices handles Capture devices", isinstance(capture_devs, list))
 
