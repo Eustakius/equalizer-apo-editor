@@ -181,7 +181,7 @@ class MeasurePage:
         self.filter_count.setValue(8)
         self.fit_button = QPushButton("Fit filters", self.widget)
         self.fit_button.clicked.connect(self.fit)
-        self.apply_button = QPushButton("Use as new chain", self.widget)
+        self.apply_button = QPushButton("Load into editor", self.widget)
         self.apply_button.setObjectName("primary")
         self.apply_button.clicked.connect(self.apply)
         self.status = QLabel("", self.widget)

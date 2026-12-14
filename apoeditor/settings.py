@@ -88,6 +88,29 @@ def set_last_update_check(timestamp: float) -> None:
     set("updates/last", timestamp)
 
 
+# -- cloud sync --------------------------------------------------------------
+def cloud_project() -> tuple[str, str]:
+    """(Supabase project URL, anon key); the baked-in project unless overridden."""
+    from .cloud import DEFAULT_ANON_KEY, DEFAULT_URL
+
+    url = str(get("cloud/url", "") or "").strip() or DEFAULT_URL
+    key = str(get("cloud/anonKey", "") or "").strip() or DEFAULT_ANON_KEY
+    return url, key
+
+
+def set_cloud_project(url: str, key: str) -> None:
+    set("cloud/url", url.strip())
+    set("cloud/anonKey", key.strip())
+
+
+def cloud_follow() -> bool:
+    return get_bool("cloud/follow", True)
+
+
+def set_cloud_follow(enabled: bool) -> None:
+    set("cloud/follow", enabled)
+
+
 def hotkeys() -> dict[str, str]:
     """Global hotkeys, action -> key sequence text (empty = disabled)."""
     defaults = {"bypass": "Ctrl+Alt+B", "next-preset": "", "show": ""}

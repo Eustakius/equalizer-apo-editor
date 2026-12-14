@@ -13,6 +13,7 @@ os.environ["APOEDITOR_SETTINGS_ORG"] = "ApoEditorTests"
 os.environ.setdefault("APOEDITOR_DATA_DIR", tempfile.mkdtemp(prefix="apoeditor-test-"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
 from apoeditor import backup
@@ -118,6 +119,27 @@ def main():
         catalogue = win.autoeq_page.ensure_loaded()
         check("AutoEQ page loads without databases", catalogue is not None)
 
+        # -- load a preset, save it straight back out as a preset -----------
+        from unittest.mock import patch
+
+        presets = os.path.join(folder, "Presets")
+        os.makedirs(presets, exist_ok=True)
+        source = os.path.join(presets, "Warm.txt")
+        write(source, "Preamp: -2 dB\nFilter 1: ON PK Fc 200 Hz Gain 2 dB Q 1\n")
+        win.load_preset_path(source)
+        suggested = {}
+
+        def fake_dialog(_parent, _title, start, _filter):
+            suggested["start"] = start
+            return os.path.join(presets, "Warm copy"), ""
+
+        with patch("apoeditor.ui.mainwindow.QFileDialog.getSaveFileName", side_effect=fake_dialog):
+            check("save as preset reports success", win.save_as_preset())
+        check("save as preset suggests the loaded preset's name in the presets folder",
+              suggested.get("start") == os.path.join(presets, "Warm.txt"), str(suggested))
+        check("save as preset adds .txt and writes the chain",
+              "Filter 1: ON PK Fc 200 Hz Gain 2 dB Q 1" in read(os.path.join(presets, "Warm copy.txt")))
+
         # -- health page ---------------------------------------------------
         from PySide6.QtCore import QThreadPool
 
@@ -132,6 +154,70 @@ def main():
         check("an error tints the sidebar badge", win._health_colour == win.current_theme.danger)
         win.health_page._show([health.Finding(health.OK, "Fine")])
         check("all-clear removes the badge", win._health_colour is None)
+
+        # -- bypass shows on the graph and the peak meter --------------------
+        win.load(path)
+        win._on_peak(1.7)
+        win.bypass_action.setChecked(True)
+        check("bypass dims the graph", win.analysis.graph.bypassed)
+        check("bypass neutralises the peak meter",
+              win.peak_label.text() == "Bypassed"
+              and win.peak_label.property("state") == "bypass", win.peak_label.text())
+        win.bypass_action.setChecked(False)
+        check("bypass off restores graph and meter",
+              not win.analysis.graph.bypassed and win.peak_label.text() == "Peak +1.7 dB",
+              win.peak_label.text())
+
+        # -- peak meter: Auto preamp's headroom reads as fine ----------------
+        win.analysis.graph.curves = {"L": [-3.0, -0.3]}
+        win._on_peak(-0.3)
+        check("peak at Auto preamp's -0.3 dB is ok", win.peak_label.property("state") == "ok")
+        win._on_peak(-0.1)
+        check("peak just under 0 dB warns", win.peak_label.property("state") == "warn")
+        win.analysis.graph.curves = {"L": [0.0, 0.0]}
+        win._on_peak(0.0)
+        check("a flat chain at 0 dB is unity, not a warning",
+              win.peak_label.property("state") == "ok")
+
+        # -- instant mode says its state in words ----------------------------
+        win.instant_action.setChecked(False)
+        check("instant off is labelled", win.instant_button.text() == "Instant: off",
+              win.instant_button.text())
+        win.instant_action.setChecked(True)
+        check("instant on is labelled", win.instant_button.text() == "Instant: on",
+              win.instant_button.text())
+
+        # -- a bypass left on by a crash is offered back ---------------------
+        from PySide6.QtWidgets import QMessageBox
+
+        from apoeditor.ui import mainwindow as mw
+
+        write(path, CONFIG)
+        win.load(path)  # backs up the clean file
+        write(path, win.bypass_text())  # what a crash during bypass leaves
+        asked = []
+        original_question = mw.QMessageBox.question
+        mw.QMessageBox.question = lambda *a, **k: asked.append(a) or QMessageBox.Yes
+        try:
+            win.load(path)
+        finally:
+            mw.QMessageBox.question = original_question
+        check("reopening a bypassed file asks to restore", len(asked) == 1)
+        check("restoring brings the pre-bypass file back", read(path) == CONFIG, read(path))
+        check("the editor shows the restored chain", win.lines[1].enabled)
+
+        # -- a disabled primary button does not look clickable ---------------
+        button = win.library_page.load_button
+        win.library_page.list.setCurrentRow(-1)
+        win.show_page("library")
+        app.processEvents()
+        check("library load is disabled without a selection", not button.isEnabled())
+        image = button.grab().toImage()
+        centre = image.pixelColor(image.width() // 2, 2)
+        accent = QColor(win.current_theme.accent_deep)
+        check("disabled primary drops the accent fill",
+              abs(centre.red() - accent.red()) + abs(centre.green() - accent.green())
+              + abs(centre.blue() - accent.blue()) > 60, centre.name())
 
         win.dirty = False
         win.quit()

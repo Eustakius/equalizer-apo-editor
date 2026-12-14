@@ -125,6 +125,8 @@ class ResponseGraph(QWidget):
         #: None = automatic, otherwise the fixed +/- span in dB.
         self.fixed_span: float | None = None
         self._locked: tuple[float, float, float] | None = None
+        #: Bypass is on: what is heard is flat, so the chain is drawn dimmed.
+        self.bypassed = False
 
         self._drag_row: int | None = None
         self._drag_origin: QPointF | None = None
@@ -139,6 +141,10 @@ class ResponseGraph(QWidget):
 
     def set_theme(self, theme) -> None:
         self.theme = theme
+        self.update()
+
+    def set_bypassed(self, bypassed: bool) -> None:
+        self.bypassed = bypassed
         self.update()
 
     def set_curves(self, curves: dict[str, list[float]], freqs, mode: str) -> None:
@@ -386,8 +392,17 @@ class ResponseGraph(QWidget):
             ):
                 continue
             drawn.append(values)
-            painter.setPen(QPen(colors[index % len(colors)], 2.0))
+            colour = QColor(colors[index % len(colors)])
+            if self.bypassed:
+                colour.setAlpha(70)
+            painter.setPen(QPen(colour, 2.0, Qt.DashLine if self.bypassed else Qt.SolidLine))
             painter.drawPath(self._path(values, low, high, rect))
+
+        if self.bypassed and self.mode == MAGNITUDE:
+            # What is actually heard while bypassed: no processing at all.
+            flat = self._y_for(0.0, low, high, rect)
+            painter.setPen(QPen(QColor(theme.warn), 2.0))
+            painter.drawLine(QPointF(rect.left(), flat), QPointF(rect.right(), flat))
 
         if self.mode == MAGNITUDE:
             self._paint_nodes(painter, rect, low, high)
@@ -400,6 +415,14 @@ class ResponseGraph(QWidget):
         legend = f"{self.mode} ({unit})"
         if self.mode == MAGNITUDE and self.nodes:
             legend += "   drag nodes · scroll for Q · double-click to add"
+        if self.bypassed:
+            painter.setPen(QColor(theme.warn))
+            painter.drawText(
+                QRectF(rect.left() + 6, rect.top() + 4, rect.width() - 12, 14),
+                Qt.AlignRight | Qt.AlignTop,
+                "BYPASSED · you hear the flat orange line",
+            )
+            painter.setPen(QColor(theme.text_muted))
         painter.drawText(
             QRectF(rect.left() + 6, rect.top() + 4, rect.width() - 12, 14),
             Qt.AlignLeft | Qt.AlignTop,
@@ -645,6 +668,9 @@ class AnalysisPanel(QWidget):
 
     def set_theme(self, theme) -> None:
         self.graph.set_theme(theme)
+
+    def set_bypassed(self, bypassed: bool) -> None:
+        self.graph.set_bypassed(bypassed)
 
     def set_lines(
         self, lines: list, selected_index: int | None = None, base_dir: str | None = None

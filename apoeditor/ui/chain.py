@@ -145,6 +145,7 @@ class ChainModel(QAbstractListModel):
     """Read-only view of `MainWindow.lines`; edits go through the window."""
 
     moveRequested = Signal(list, int)  # source rows, destination row
+    collapsedChanged = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -185,7 +186,12 @@ class ChainModel(QAbstractListModel):
             return
         key = id(self.lines[row])
         self.collapsed.symmetric_difference_update({key})
-        self.layoutChanged.emit()
+        # Only which rows are shown changes, not the source layout: a bare
+        # layoutChanged (no layoutAboutToBeChanged) left the proxy's persistent
+        # indexes dangling and crashed the next filter change.
+        index = self.index(row)
+        self.dataChanged.emit(index, index)
+        self.collapsedChanged.emit()
 
     # -- Qt model API ----------------------------------------------------
     def rowCount(self, parent=QModelIndex()) -> int:  # noqa: N802
@@ -251,6 +257,10 @@ class ChainFilter(QSortFilterProxyModel):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.text = ""
+
+    def setSourceModel(self, model) -> None:  # noqa: N802
+        super().setSourceModel(model)
+        model.collapsedChanged.connect(self.invalidateFilter)
 
     def set_text(self, text: str) -> None:
         self.text = text.strip().lower()

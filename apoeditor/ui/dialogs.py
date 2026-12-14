@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QKeySequenceEdit,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
@@ -208,6 +209,21 @@ class SettingsDialog(QDialog):
         hint.setWordWrap(True)
         hint.setObjectName("subtitle")
 
+        url, key = settings.cloud_project()
+        self.cloud_url = QLineEdit(url, self)
+        self.cloud_url.setPlaceholderText("https://<project>.supabase.co")
+        self.cloud_key = QLineEdit(key, self)
+        self.cloud_key.setPlaceholderText("Project API key: anon / public")
+        cloud_form = QFormLayout()
+        cloud_form.addRow("Project URL", self.cloud_url)
+        cloud_form.addRow("Anon key", self.cloud_key)
+        cloud_hint = QLabel(
+            "Your Supabase project for accounts and preset sync. Use the public anon "
+            "key, never the service_role key.", self,
+        )
+        cloud_hint.setWordWrap(True)
+        cloud_hint.setObjectName("subtitle")
+
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
@@ -221,6 +237,12 @@ class SettingsDialog(QDialog):
         layout.addWidget(heading)
         layout.addLayout(form)
         layout.addWidget(hint)
+        cloud_heading = QLabel("CLOUD SYNC", self)
+        cloud_heading.setObjectName("sectionLabel")
+        layout.addSpacing(8)
+        layout.addWidget(cloud_heading)
+        layout.addLayout(cloud_form)
+        layout.addWidget(cloud_hint)
         layout.addWidget(buttons)
         self.setMinimumWidth(480)
 
@@ -233,4 +255,7 @@ class SettingsDialog(QDialog):
         }
         settings.set_hotkeys(mapping)
         self.window.apply_hotkeys()
+        if (self.cloud_url.text().strip(), self.cloud_key.text().strip()) != settings.cloud_project():
+            settings.set_cloud_project(self.cloud_url.text(), self.cloud_key.text())
+            self.window.account_page.reconnect()
         self.accept()

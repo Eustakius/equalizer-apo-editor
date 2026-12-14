@@ -1,0 +1,22 @@
+Equalizer APO
+=============
+
+This setup can install Equalizer APO, which is a separate program:
+
+  Equalizer APO by Jonas Thedering
+  https://sourceforge.net/projects/equalizerapo/
+  Licensed under the GNU General Public License, version 2 or later.
+
+The bundled installer is the unmodified official release
+EqualizerAPO-x64-1.4.2.exe, downloaded from the project's SourceForge page:
+
+  SHA-1    f599c3a16d27864d330529a012fc23a37abdd06d
+  MD5      410aab9749ae4673b950bc29a4eb226f
+  SHA-256  7403be7427bbe1936a40dded082829b6e217fc4f5990fee5cba501f0ae055afa
+
+Its complete source code is available from the same project page:
+https://sourceforge.net/p/equalizerapo/code/
+
+ApoEditor (the configuration editor) is a separate, MIT-licensed program and
+shares no code with Equalizer APO. Uninstalling ApoEditor does not uninstall
+Equalizer APO; use Equalizer APO's own uninstaller for that.

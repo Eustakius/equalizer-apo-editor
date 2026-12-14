@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -37,6 +37,12 @@ from ..devices import (
 )
 from . import icons
 from .theme import get_theme
+
+DEVICES_SUBTITLE = (
+    "Tick a device to install Equalizer APO on it, then Apply changes. Equalizer APO "
+    "only processes the devices it is installed on. Insert Device line adds a Device "
+    "directive for the selected device to your configuration."
+)
 
 if TYPE_CHECKING:
     from .mainwindow import MainWindow
@@ -75,27 +81,24 @@ class DeviceSelectorDialog(QDialog):
         # Header description
         header_layout = QVBoxLayout()
         header_layout.setSpacing(4)
-        title_label = QLabel("Audio Endpoints & Equalizer APO Registration")
-        title_font = QFont()
-        title_font.setPointSize(13)
-        title_font.setBold(True)
-        title_label.setFont(title_font)
-        title_label.setStyleSheet(f"color: {self.theme.accent};")
-
-        subtitle_label = QLabel(
-            "Check devices to install Equalizer APO (LFX/EFX audio processing objects) "
-            "into the Windows registry. Select a device to insert a Device directive into your editor."
-        )
-        subtitle_label.setStyleSheet(f"color: {self.theme.text_secondary};")
+        # Same heading style as the app's pages; DevicesPage hides this block
+        # and uses its own page heading instead.
+        self.header = QWidget(self)
+        header_layout = QVBoxLayout(self.header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(2)
+        title_label = QLabel("Devices", self.header)
+        title_label.setObjectName("title")
+        subtitle_label = QLabel(DEVICES_SUBTITLE, self.header)
+        subtitle_label.setObjectName("subtitle")
         subtitle_label.setWordWrap(True)
-
         header_layout.addWidget(title_label)
         header_layout.addWidget(subtitle_label)
-        main_layout.addLayout(header_layout)
+        main_layout.addWidget(self.header)
 
         # Filter bar
         filter_bar = QHBoxLayout()
-        self.disconnected_check = QCheckBox("Show disconnected / unplugged endpoints")
+        self.disconnected_check = QCheckBox("Show unplugged devices")
         self.disconnected_check.setChecked(self.show_disconnected)
         self.disconnected_check.toggled.connect(self._on_filter_toggled)
         filter_bar.addWidget(self.disconnected_check)
@@ -103,10 +106,10 @@ class DeviceSelectorDialog(QDialog):
 
         admin_badge = QLabel()
         if is_admin():
-            admin_badge.setText("🛡 Running Elevated (Administrator)")
-            admin_badge.setStyleSheet("color: #34d399; font-weight: bold;")
+            admin_badge.setText("Running as administrator")
+            admin_badge.setStyleSheet(f"color: {self.theme.good};")
         else:
-            admin_badge.setText("🛡 Standard User (UAC will elevate on Apply)")
+            admin_badge.setText("Apply asks Windows for administrator rights")
             admin_badge.setStyleSheet(f"color: {self.theme.text_muted};")
         filter_bar.addWidget(admin_badge)
         main_layout.addLayout(filter_bar)
@@ -116,15 +119,15 @@ class DeviceSelectorDialog(QDialog):
         self.render_table = self._create_table("Render")
         self.capture_table = self._create_table("Capture")
 
-        self.tabs.addTab(self.render_table, "Playback Devices (Render)")
-        self.tabs.addTab(self.capture_table, "Recording Devices (Capture)")
+        self.tabs.addTab(self.render_table, "Playback devices")
+        self.tabs.addTab(self.capture_table, "Recording devices")
         main_layout.addWidget(self.tabs, 1)
 
         # Bottom actions
         action_layout = QHBoxLayout()
         action_layout.setSpacing(8)
 
-        self.insert_btn = QPushButton("Insert into Config")
+        self.insert_btn = QPushButton("Insert Device line")
         self.insert_btn.setIcon(icons.device_icon())
         self.insert_btn.setToolTip("Insert a Device directive for the selected endpoint into the active editor.")
         self.insert_btn.clicked.connect(self._on_insert_directive)
@@ -137,8 +140,8 @@ class DeviceSelectorDialog(QDialog):
 
         action_layout.addStretch(1)
 
-        mode_label = QLabel("Install Mode:")
-        mode_label.setStyleSheet(f"color: {self.theme.text_secondary}; font-weight: bold;")
+        mode_label = QLabel("Install mode")
+        mode_label.setStyleSheet(f"color: {self.theme.text_secondary};")
         action_layout.addWidget(mode_label)
 
         self.mode_combo = QComboBox()
@@ -153,12 +156,8 @@ class DeviceSelectorDialog(QDialog):
         )
         action_layout.addWidget(self.mode_combo)
 
-        self.apply_btn = QPushButton("Apply Changes")
-        self.apply_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {self.theme.accent_deep}; "
-            f"color: #ffffff; font-weight: bold; border-color: {self.theme.accent}; }} "
-            f"QPushButton:hover {{ background-color: {self.theme.accent}; }}"
-        )
+        self.apply_btn = QPushButton("Apply changes")
+        self.apply_btn.setObjectName("primary")
         self.apply_btn.setToolTip("Apply APO registration changes to the Windows registry and restart the audio service.")
         self.apply_btn.clicked.connect(self._on_apply)
         action_layout.addWidget(self.apply_btn)
@@ -170,10 +169,8 @@ class DeviceSelectorDialog(QDialog):
         main_layout.addLayout(action_layout)
 
     def _create_table(self, flow: str) -> QTableWidget:
-        table = QTableWidget(0, 5, self)
-        table.setHorizontalHeaderLabels([
-            "APO", "Device Name", "Status", "Adapter / Connector", "Endpoint GUID"
-        ])
+        table = QTableWidget(0, 4, self)
+        table.setHorizontalHeaderLabels(["Equalizer APO", "Device", "Status", "Adapter"])
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.setSelectionMode(QAbstractItemView.SingleSelection)
         table.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -181,12 +178,10 @@ class DeviceSelectorDialog(QDialog):
         table.setShowGrid(True)
 
         header = table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.Fixed)
-        table.setColumnWidth(0, 55)
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
 
         table.itemChanged.connect(lambda item: self._on_table_item_changed(item, flow))
         table.doubleClicked.connect(self._on_table_double_clicked)
@@ -230,10 +225,11 @@ class DeviceSelectorDialog(QDialog):
             check_item = QTableWidgetItem()
             check_item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             check_item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
-            check_item.setTextAlignment(Qt.AlignCenter)
+            check_item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             if dev.apo_installed and dev.apo_mode:
                 check_item.setText(f" {dev.apo_mode}")
-                check_item.setForeground(QColor("#34d399"))
+                check_item.setForeground(QColor(self.theme.good))
+            check_item.setToolTip(f"Endpoint {dev.guid}")
             check_item.setData(Qt.UserRole, dev)
             table.setItem(row, 0, check_item)
 
@@ -245,6 +241,7 @@ class DeviceSelectorDialog(QDialog):
             else:
                 name_item.setForeground(QColor(self.theme.text_muted))
             name_item.setData(Qt.UserRole, dev)
+            name_item.setToolTip(f"Endpoint {dev.guid}")
             table.setItem(row, 1, name_item)
 
             # Status
@@ -252,7 +249,7 @@ class DeviceSelectorDialog(QDialog):
             status_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             status_item.setTextAlignment(Qt.AlignCenter)
             if dev.state == 1:
-                status_item.setForeground(QColor("#34d399"))  # Green active
+                status_item.setForeground(QColor(self.theme.good))
             else:
                 status_item.setForeground(QColor(self.theme.text_muted))
             status_item.setData(Qt.UserRole, dev)
@@ -264,15 +261,6 @@ class DeviceSelectorDialog(QDialog):
             adapter_item.setForeground(QColor(self.theme.text_secondary))
             adapter_item.setData(Qt.UserRole, dev)
             table.setItem(row, 3, adapter_item)
-
-            # GUID
-            guid_item = QTableWidgetItem(dev.guid)
-            guid_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            guid_font = QFont("Consolas", 9)
-            guid_item.setFont(guid_font)
-            guid_item.setForeground(QColor(self.theme.text_muted))
-            guid_item.setData(Qt.UserRole, dev)
-            table.setItem(row, 4, guid_item)
 
     def _on_table_item_changed(self, item: QTableWidgetItem, flow: str) -> None:
         if self._updating_ui:
@@ -301,7 +289,7 @@ class DeviceSelectorDialog(QDialog):
         dev = self._get_selected_device()
         if not dev:
             QMessageBox.information(
-                self, "Select Device", "Please select a device row from the table first."
+                self, "Insert Device line", "Select a device in the table first."
             )
             return
 
@@ -309,7 +297,7 @@ class DeviceSelectorDialog(QDialog):
             self.main_window.insert_device_line(dev.name, dev.guid)
             QMessageBox.information(
                 self,
-                "Directive Inserted",
+                "Device line inserted",
                 f'Inserted device directive:\n\nDevice: {format_device_directive(dev)}\n\n'
                 f'Filters following this directive will apply specifically to {dev.name}.',
             )

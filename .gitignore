@@ -34,3 +34,15 @@ output.txt
 
 # Generated UI theme assets
 apoeditor/ui/assets/
+
+# Third-party installers bundled into Setup.exe (fetched once, not committed)
+installer/vendor/*.exe
+
+# Supabase CLI state
+supabase/.temp/
+
+# Local design-tool scratch
+.impeccable/
+
+# Supabase CLI state (cloud/ project link)
+cloud/supabase/.temp/

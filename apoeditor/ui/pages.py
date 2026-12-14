@@ -9,6 +9,9 @@ from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, QUrl, Si
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -18,6 +21,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -25,11 +29,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import autoeq, devices, health
+from .. import autoeq, autoeq_online, devices, health
 from ..config.model import CommentLine, DeviceLine, IncludeLine
 from ..config.parser import parse_config
-from ..dsp import analysis
-from .analysispanel import ResponseGraph
+from ..dsp import analysis, curves, fit
+from .analysispanel import Overlay, ResponseGraph
 
 #: Comment lines that fence the block the Devices page manages.
 PROFILE_START = "--- Device profiles (managed by the editor's Devices page) ---"
@@ -92,44 +96,94 @@ def write_preset(window, title: str, text: str) -> str | None:
 # ---------------------------------------------------------------------------
 # AutoEQ
 # ---------------------------------------------------------------------------
+class _Job(QRunnable):
+    """Runs a blocking call (network, fitting) off the UI thread."""
+
+    class Signals(QObject):
+        done = Signal(object, object)  # result, error message or None
+
+    def __init__(self, function) -> None:
+        super().__init__()
+        self.function = function
+        self.signals = _Job.Signals()
+
+    def run(self) -> None:
+        try:
+            result, message = self.function(), None
+        except Exception as error:  # network, parse: reported, never fatal
+            result, message = None, str(error) or error.__class__.__name__
+        try:
+            self.signals.done.emit(result, message)
+        except RuntimeError:
+            pass  # the editor closed while this ran: nobody is left to tell
+
+
+def _start(owner, function, on_done, pool: QThreadPool | None = None) -> None:
+    job = _Job(function)
+    job.signals.done.connect(on_done)
+    owner._jobs.append(job)  # keep the signals object alive until it fires
+    job.signals.done.connect(lambda *_a, j=job: owner._jobs.remove(j) if j in owner._jobs else None)
+    (pool or QThreadPool.globalInstance()).start(job)
+
+
+ONLINE, INSTALLED = "online", "installed"
+
+
 class AutoEqPage:
-    """Search the headphone databases Peace installs and apply a correction."""
+    """Headphone corrections: AutoEQ's online library, Peace's installed
+    databases, and a squig.link-style AutoEQ with your own limits."""
 
     def __init__(self, window) -> None:
         self.window = window
         self.catalogue: autoeq.Catalogue | None = None
+        self.profiles: list | None = None
+        self._jobs: list = []
+        #: (title, preset text, source description) of what Apply/Save use.
+        self.result: tuple[str, str, str] | None = None
+        #: (frequencies, measured dB, target dB, description) for the fitter.
+        self.measurement: tuple | None = None
+        self.custom_target: tuple | None = None
+
         self.widget, layout = _page(window)
         layout.addWidget(_heading(
             self.widget, "AutoEQ headphone correction",
-            "Measured corrections for thousands of headphones, from the AutoEQ and OPRA "
-            "databases Peace installs. Pick your model, optionally stack a voicing, "
-            "then apply it or save it as a preset. The preamp is recomputed so the "
-            "result never clips.",
+            "Pick your headphones from AutoEQ's online library (about 9,000 measured "
+            "models, MIT licensed) or the databases Peace installs, then apply the "
+            "correction or save it as a preset. Custom AutoEQ fits your own limits, "
+            "like squig.link: frequency range, gain range, Q range and filter count.",
         ))
 
+        # -- left: source, search, results --------------------------------
+        self.source = QComboBox(self.widget)
+        self.source.addItem("AutoEQ online library", ONLINE)
+        self.source.addItem("Installed with Peace (offline)", INSTALLED)
+        self.source.currentIndexChanged.connect(lambda _i: self._load_source())
         self.search = QLineEdit(self.widget)
         self.search.setObjectName("search")
-        self.search.setPlaceholderText("Search headphones, e.g. hd 600")
+        self.search.setPlaceholderText("Search headphones, e.g. hd 600 or wyvern")
         self.search.setClearButtonEnabled(True)
         self.results = QListWidget(self.widget)
         self.results.currentItemChanged.connect(self._on_selected)
         self.results.itemActivated.connect(lambda _item: self.apply())
         self.count = QLabel("", self.widget)
         self.count.setObjectName("subtitle")
+        self.count.setWordWrap(True)
 
         self._debounce = QTimer(self.widget)
         self._debounce.setSingleShot(True)
-        self._debounce.setInterval(120)
+        self._debounce.setInterval(150)
         self._debounce.timeout.connect(self._run_search)
         self.search.textChanged.connect(lambda _t: self._debounce.start())
 
         left = QWidget(self.widget)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.addWidget(self.source)
         left_layout.addWidget(self.search)
         left_layout.addWidget(self.results, 1)
         left_layout.addWidget(self.count)
 
+        # -- right: preview, voicing, actions -----------------------------
         self.title = QLabel("Select a model", self.widget)
         self.title.setObjectName("title")
         self.details = QLabel("", self.widget)
@@ -139,11 +193,11 @@ class AutoEqPage:
         self.voicing.addItem("No voicing (plain correction)", None)
         for name in autoeq.voicing_names():
             self.voicing.addItem(name, name)
-        self.voicing.currentIndexChanged.connect(lambda _i: self._update_preview())
+        self.voicing.currentIndexChanged.connect(lambda _i: self._show_result())
         self.graph = ResponseGraph(self.widget)
-        self.graph.setMinimumHeight(220)
+        self.graph.setMinimumHeight(200)
 
-        self.apply_button = QPushButton("Apply to configuration", self.widget)
+        self.apply_button = QPushButton("Load into editor", self.widget)
         self.apply_button.setObjectName("primary")
         self.apply_button.clicked.connect(self.apply)
         self.save_button = QPushButton("Save as preset", self.widget)
@@ -160,40 +214,167 @@ class AutoEqPage:
         right_layout.addWidget(self.title)
         right_layout.addWidget(self.details)
         right_layout.addWidget(self.graph, 1)
+        right_layout.addWidget(self._build_custom_panel())
         right_layout.addLayout(buttons)
 
         splitter = QSplitter(Qt.Horizontal, self.widget)
         splitter.addWidget(left)
         splitter.addWidget(right)
-        splitter.setSizes([380, 700])
+        splitter.setSizes([360, 720])
         layout.addWidget(splitter, 1)
         self._set_enabled(False)
 
+    # -- custom AutoEQ panel ---------------------------------------------
+    def _spin(self, low, high, value, decimals=0, step=1.0, suffix=""):
+        box = QDoubleSpinBox(self.widget)
+        box.setRange(low, high)
+        box.setDecimals(decimals)
+        box.setSingleStep(step)
+        box.setValue(value)
+        box.setSuffix(suffix)
+        box.setFixedWidth(92)
+        box.setKeyboardTracking(False)
+        return box
+
+    def _build_custom_panel(self) -> QWidget:
+        panel = QWidget(self.widget)
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(0, 6, 0, 6)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
+        heading = QLabel("CUSTOM AUTOEQ", panel)
+        heading.setObjectName("sectionLabel")
+        grid.addWidget(heading, 0, 0, 1, 6)
+
+        self.f_low = self._spin(10, 20000, 20, 0, 10, " Hz")
+        self.f_high = self._spin(100, 22000, 16000, 0, 500, " Hz")
+        self.g_low = self._spin(-30, 0, -12, 1, 0.5, " dB")
+        self.g_high = self._spin(0, 30, 12, 1, 0.5, " dB")
+        self.q_low = self._spin(0.1, 10, 0.5, 2, 0.1)
+        self.q_high = self._spin(0.1, 20, 2.0, 2, 0.1)
+        self.filter_count = QSpinBox(panel)
+        self.filter_count.setRange(1, 30)
+        self.filter_count.setValue(10)
+        self.filter_count.setFixedWidth(70)
+        for row, (label, low, high) in enumerate((
+            ("Frequency range", self.f_low, self.f_high),
+            ("Gain range", self.g_low, self.g_high),
+            ("Q range", self.q_low, self.q_high),
+        ), start=1):
+            grid.addWidget(QLabel(label, panel), row, 0)
+            grid.addWidget(low, row, 1)
+            grid.addWidget(QLabel("to", panel), row, 2)
+            grid.addWidget(high, row, 3)
+
+        self.target_combo = QComboBox(panel)
+        self.target_combo.addItem("Profile's own target", "profile")
+        self.target_combo.addItem("Flat", "flat")
+        self.target_combo.addItem("Load target curve…", "file")
+        self.target_combo.activated.connect(self._target_chosen)
+        measure_button = QPushButton("Load measurement…", panel)
+        measure_button.setToolTip("A frequency-response CSV/TXT (REW, AutoEQ, squig.link downloads)")
+        measure_button.clicked.connect(self._load_measurement)
+        self.run_button = QPushButton("Run AutoEQ", panel)
+        self.run_button.setObjectName("primary")
+        self.run_button.clicked.connect(self.run_custom)
+        self.custom_status = QLabel("Select an online profile or load a measurement.", panel)
+        self.custom_status.setObjectName("subtitle")
+        self.custom_status.setWordWrap(True)
+
+        grid.addWidget(QLabel("Filters", panel), 1, 4)
+        grid.addWidget(self.filter_count, 1, 5)
+        grid.addWidget(QLabel("Target", panel), 2, 4)
+        grid.addWidget(self.target_combo, 2, 5)
+        grid.addWidget(measure_button, 3, 4, 1, 2)
+        grid.addWidget(self.custom_status, 4, 0, 1, 4)
+        grid.addWidget(self.run_button, 4, 4, 1, 2)
+        grid.setColumnStretch(6, 1)
+        return panel
+
+    def limits(self) -> fit.FitLimits:
+        return fit.FitLimits(
+            f_low=min(self.f_low.value(), self.f_high.value()),
+            f_high=max(self.f_low.value(), self.f_high.value()),
+            gain_min=self.g_low.value(), gain_max=self.g_high.value(),
+            q_min=min(self.q_low.value(), self.q_high.value()),
+            q_max=max(self.q_low.value(), self.q_high.value()),
+            filters=self.filter_count.value(),
+        )
+
+    # -- sources and search ----------------------------------------------
     def _set_enabled(self, enabled: bool) -> None:
         for widget in (self.apply_button, self.save_button, self.voicing):
             widget.setEnabled(enabled)
 
+    def mode(self) -> str:
+        return self.source.currentData()
+
     def ensure_loaded(self) -> autoeq.Catalogue:
+        """Peace's installed catalogue (the command palette searches it)."""
         if self.catalogue is None:
             self.catalogue = autoeq.Catalogue.load(self.window.config_dir)
-            if not self.catalogue.sources:
-                self.count.setText(
-                    "No AutoEQ databases in the config folder. They ship with Peace: "
-                    "install Peace to get them."
-                )
-            self._run_search()
+            if self.mode() == INSTALLED:
+                self._run_search()
         return self.catalogue
 
-    def _run_search(self) -> None:
-        catalogue = self.ensure_loaded()
-        hits = catalogue.search(self.search.text(), limit=300)
+    def activate(self) -> None:
+        """The page became visible: load the current source once."""
+        if self.mode() == ONLINE and self.profiles is None:
+            self._load_source()
+        elif self.mode() == INSTALLED:
+            self.ensure_loaded()
+            self._run_search()
+
+    def _load_source(self, refresh: bool = False) -> None:
         self.results.clear()
-        self.results.addItems(hits)
-        if catalogue.sources:
-            shown = f"{len(hits)} shown" if len(hits) == 300 else f"{len(hits)} match"
-            self.count.setText(f"{len(catalogue):,} models · {shown}")
+        if self.mode() == INSTALLED:
+            self.ensure_loaded()
+            self._run_search()
+            return
+        if self.profiles is not None and not refresh:
+            self._run_search()
+            return
+        self.count.setText("Downloading AutoEQ's index (about 1 MB, once a week)…")
+        _start(self, lambda: autoeq_online.load_index(refresh), self._index_loaded)
+
+    def _index_loaded(self, profiles, error) -> None:
+        if error is not None:
+            self.count.setText(f"Could not reach AutoEQ's library on GitHub: {error}. "
+                               "Switch to the installed databases to work offline.")
+            return
+        self.profiles = profiles
+        if self.mode() == ONLINE:
+            self._run_search()
+
+    def _run_search(self) -> None:
+        self.results.clear()
+        query = self.search.text()
+        if self.mode() == INSTALLED:
+            catalogue = self.ensure_loaded()
+            if not catalogue.sources:
+                self.count.setText("No AutoEQ databases in the config folder. They ship with "
+                                   "Peace; use the online library instead.")
+                return
+            hits = catalogue.search(query, limit=300)
+            for name in hits:
+                item = QListWidgetItem(name)
+                item.setData(Qt.UserRole, (INSTALLED, name))
+                self.results.addItem(item)
+            total = len(catalogue)
+        else:
+            if self.profiles is None:
+                return
+            hits = autoeq_online.search(self.profiles, query, limit=300)
+            for profile in hits:
+                item = QListWidgetItem(profile.label)
+                item.setData(Qt.UserRole, (ONLINE, profile))
+                self.results.addItem(item)
+            total = len(self.profiles)
+        shown = f"{len(hits)} shown" if len(hits) == 300 else f"{len(hits)} match"
+        self.count.setText(f"{total:,} profiles · {shown}")
 
     def select(self, name: str) -> None:
+        self.source.setCurrentIndex(self.source.findData(INSTALLED))
         self.ensure_loaded()
         self.search.setText(name)
         self._run_search()
@@ -201,54 +382,169 @@ class AutoEqPage:
         if matches:
             self.results.setCurrentItem(matches[0])
 
-    def _model(self) -> autoeq.Model | None:
-        item = self.results.currentItem()
-        if item is None or self.catalogue is None:
-            return None
-        return self.catalogue.get(item.text())
-
-    def _on_selected(self, _current, _previous) -> None:
-        self._update_preview()
-
-    def _built(self) -> tuple[str, str] | None:
-        model = self._model()
-        if model is None:
-            return None
-        return autoeq.build_preset(model, self.voicing.currentData())
-
-    def _update_preview(self) -> None:
-        built = self._built()
-        self._set_enabled(built is not None)
-        if built is None:
+    # -- selection ---------------------------------------------------------
+    def _on_selected(self, current, _previous) -> None:
+        if current is None:
             return
-        title, text = built
-        model = self._model()
-        _db_preamp, bands = model.decode()
+        kind, value = current.data(Qt.UserRole)
+        self.measurement = None
+        if kind == INSTALLED:
+            model = self.catalogue.get(value)
+            _db_preamp, bands = model.decode()
+            self.result = (model.name, autoeq.bands_text(bands), f"{model.source} (Peace)")
+            self.custom_status.setText("Installed databases carry no measurement: load one, "
+                                       "or use the online library, to run a custom AutoEQ.")
+            self._show_result()
+            return
+        profile = value
+        self.title.setText(profile.name)
+        self.details.setText(f"Fetching {profile.source}'s profile…")
+        self._set_enabled(False)
+        _start(self, lambda: (autoeq_online.parametric_eq(profile), autoeq_online.curves(profile)),
+               lambda result, error, p=profile: self._profile_loaded(p, result, error))
+
+    def _profile_loaded(self, profile, result, error) -> None:
+        item = self.results.currentItem()
+        if item is None or item.data(Qt.UserRole)[1] != profile:
+            return  # the user moved on
+        if error is not None:
+            self.details.setText(f"Could not fetch this profile: {error}")
+            return
+        text, (freqs, raw, target) = result
+        source = f"{profile.source}" + (f" on {profile.rig}" if profile.rig else "") + " via AutoEQ"
+        self.result = (profile.name, text, source)
+        self.measurement = (freqs, raw, target, f"{profile.source}'s measurement")
+        self.custom_status.setText(f"Ready: {profile.source}'s measurement of {profile.name}.")
+        self._show_result()
+
+    # -- result, preview, actions -------------------------------------------
+    def _final_text(self) -> tuple[str, str] | None:
+        """(title, preset text) with the chosen voicing stacked and a safe preamp."""
+        if self.result is None:
+            return None
+        title, text, source = self.result
+        filters = [l for l in parse_config(text) if l.key == "filter" and l.enabled]
+        voicing = self.voicing.currentData()
+        if voicing:
+            title += f" - {voicing}"
+            filters += parse_config(autoeq.bands_text(autoeq.load_voicing(voicing)))
+        preamp, peak = analysis.auto_preamp(filters)
+        out = [f"# {title}", f"# From {source}.",
+               f"# Preamp {preamp:.1f} dB cancels the chain's peak of {peak:+.1f} dB.", "",
+               f"Preamp: {preamp:.1f} dB"]
+        for number, line in enumerate(filters, 1):
+            line.index = number
+            out.append(line.to_text())
+        return title, "\n".join(out) + "\n"
+
+    def _show_result(self) -> None:
+        final = self._final_text()
+        self._set_enabled(final is not None)
+        if final is None:
+            return
+        title, text = final
         lines = parse_config(text)
         peak = _preview(lines, self.graph)
+        if self.measurement is not None:
+            freqs, raw, target, _desc = self.measurement
+            grid = self.graph.freqs
+            needed = fit.normalise(
+                [t - m for t, m in zip(fit.resample(freqs, target, grid), fit.resample(freqs, raw, grid))], grid)
+            preamp = next((l.gain for l in lines if l.key == "preamp"), 0.0)
+            self.graph.overlays = [Overlay("Needed (target - measurement)", [v + preamp for v in needed], "#fbbf24")]
+        else:
+            self.graph.overlays = []
+        self.graph.update()
+        filters = sum(1 for l in lines if l.key == "filter")
         preamp = next((l.gain for l in lines if l.key == "preamp"), 0.0)
         self.title.setText(title)
-        self.details.setText(
-            f"{len(bands)} filters from {model.source} · preamp {preamp:+.1f} dB · "
-            f"peak {peak:+.1f} dB"
-        )
+        self.details.setText(f"{filters} filters · {self.result[2]} · preamp {preamp:+.1f} dB · peak {peak:+.1f} dB")
+
+    def _load_measurement(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self.window, "Load a measurement", self.window.config_dir,
+            "Curves (*.csv *.txt *.frd);;All files (*.*)")
+        if not path:
+            return
+        with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
+            points = curves.parse_curve(handle.read())
+        if len(points) < 10:
+            QMessageBox.warning(self.window, "Measurement", "No frequency/dB pairs found in that file.")
+            return
+        freqs, values = [p[0] for p in points], [p[1] for p in points]
+        name = os.path.splitext(os.path.basename(path))[0]
+        self.measurement = (freqs, values, [0.0] * len(values), name)
+        if self.target_combo.currentData() == "profile":
+            self.target_combo.setCurrentIndex(self.target_combo.findData("flat"))
+        self.custom_status.setText(f"Ready: {name}. Pick a target and run AutoEQ.")
+
+    def _target_chosen(self) -> None:
+        if self.target_combo.currentData() != "file":
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self.window, "Target curve", self.window.config_dir,
+            "Curves (*.csv *.txt *.frd);;All files (*.*)")
+        if not path:
+            self.target_combo.setCurrentIndex(0)
+            return
+        with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
+            points = curves.parse_curve(handle.read())
+        self.custom_target = ([p[0] for p in points], [p[1] for p in points],
+                              os.path.splitext(os.path.basename(path))[0])
+
+    def run_custom(self) -> None:
+        if self.measurement is None:
+            QMessageBox.information(self.window, "Custom AutoEQ",
+                                    "Select a profile in the online library, or load a measurement first.")
+            return
+        freqs, raw, own_target, description = self.measurement
+        choice = self.target_combo.currentData()
+        if choice == "file" and self.custom_target is not None:
+            t_freqs, t_values, t_name = self.custom_target
+            target = fit.resample(t_freqs, t_values, freqs)
+            target_name = t_name
+        elif choice == "flat" or not any(own_target):
+            target, target_name = [0.0] * len(freqs), "flat"
+        else:
+            target, target_name = own_target, "the profile's target"
+        limits = self.limits()
+        self.run_button.setEnabled(False)
+        self.custom_status.setText("Fitting…")
+        _start(self, lambda: fit.fit(freqs, raw, target, limits),
+               lambda result, error: self._fitted(result, error, limits, description, target_name))
+
+    def _fitted(self, result, error, limits, description, target_name) -> None:
+        self.run_button.setEnabled(True)
+        if error is not None:
+            self.custom_status.setText(f"AutoEQ failed: {error}")
+            return
+        filters, grid, rest = result
+        band = [r for g, r in zip(grid, rest) if limits.f_low <= g <= limits.f_high]
+        rms = (sum(x * x for x in band) / len(band)) ** 0.5 if band else 0.0
+        base = self.result[0] if self.result else description
+        title = f"{base} (custom {limits.f_low:g}-{limits.f_high:g} Hz)"
+        source = (f"{description}, towards {target_name}; {limits.f_low:g}-{limits.f_high:g} Hz, "
+                  f"gain {limits.gain_min:g}..{limits.gain_max:g} dB, Q {limits.q_min:g}-{limits.q_max:g}")
+        self.result = (title, autoeq.bands_text([(f.filter_type, f.fc, f.gain, f.q) for f in filters]), source)
+        self.custom_status.setText(f"{len(filters)} filters, remaining error {rms:.1f} dB RMS inside the range.")
+        self._show_result()
 
     def apply(self) -> None:
-        built = self._built()
-        if built is None:
+        final = self._final_text()
+        if final is None:
             return
-        title, text = built
+        title, text = final
         self.window.take_backup()
         self.window.replace_lines(parse_config(text), f"Applied {title}")
         self.window.show_page("editor")
 
     def save(self) -> None:
-        built = self._built()
-        if built is None:
+        final = self._final_text()
+        if final is None:
             return
-        path = write_preset(self.window, *built)
+        path = write_preset(self.window, *final)
         if path:
-            self.window.statusBar().showMessage(f"Saved {path}", 6000)
+            self.window.statusBar().showMessage(f"Saved preset {path}", 8000)
             self.window.library_page.refresh()
 
 
@@ -276,8 +572,9 @@ class LibraryPage:
         self.text = QPlainTextEdit(self.widget)
         self.text.setReadOnly(True)
         self.text.setMaximumHeight(160)
+        self.text.setPlaceholderText("Select a preset or voicing to preview its curve and its lines.")
 
-        self.load_button = QPushButton("Load into configuration", self.widget)
+        self.load_button = QPushButton("Load into editor", self.widget)
         self.load_button.setObjectName("primary")
         self.load_button.clicked.connect(self.load)
         self.layer_button = QPushButton("Add as layer", self.widget)
@@ -289,9 +586,12 @@ class LibraryPage:
         folder_button.clicked.connect(self.open_folder)
         refresh_button = QPushButton("Refresh", self.widget)
         refresh_button.clicked.connect(self.refresh)
+        save_button = QPushButton("Save current as preset…", self.widget)
+        save_button.setToolTip("Save what is in the editor now as a preset file")
+        save_button.clicked.connect(lambda: self.window.save_as_preset())
 
         buttons = QHBoxLayout()
-        for button in (folder_button, refresh_button):
+        for button in (folder_button, refresh_button, save_button):
             buttons.addWidget(button)
         buttons.addStretch(1)
         for button in (self.compare_button, self.layer_button, self.load_button):
@@ -325,7 +625,7 @@ class LibraryPage:
         for name in names:
             self._entry(name[:-4], os.path.join(folder, name), "preset")
         if not names:
-            self._section("   (no presets yet: save one from AutoEQ or File ▸ Save as)")
+            self._section("   (no presets yet: use Save as preset, or save one from AutoEQ)")
         self._section("VOICINGS")
         for name in autoeq.voicing_names():
             self._entry(name, os.path.join(autoeq.voicing_dir(), f"{name}.txt"), "voicing")
@@ -334,6 +634,12 @@ class LibraryPage:
     def _section(self, text: str) -> None:
         item = QListWidgetItem(text)
         item.setFlags(Qt.NoItemFlags)
+        item.setForeground(QColor(self.window.current_theme.text_muted))
+        if text.isupper():  # a heading, not the empty-folder hint
+            font = item.font()
+            font.setPointSizeF(max(7.0, font.pointSizeF() - 1.5))
+            font.setBold(True)
+            item.setFont(font)
         self.list.addItem(item)
 
     def _entry(self, label: str, path: str, kind: str) -> None:
@@ -463,15 +769,18 @@ class DevicesPage:
     """APO installation per device, and a preset per device."""
 
     def __init__(self, window) -> None:
-        from .deviceselectordialog import DeviceSelectorDialog
+        from .deviceselectordialog import DEVICES_SUBTITLE, DeviceSelectorDialog
 
         self.window = window
         self.widget, layout = _page(window)
 
+        layout.addWidget(_heading(self.widget, "Devices", DEVICES_SUBTITLE))
         self.manager = DeviceSelectorDialog(window)
         self.manager.setParent(self.widget)
         self.manager.setWindowFlags(Qt.Widget)
         self.manager.close_btn.hide()
+        self.manager.header.hide()
+        self.manager.layout().setContentsMargins(0, 0, 0, 0)
         self.manager.refresh_btn.clicked.connect(self.refresh_profiles)
 
         heading = QLabel("PRESET PER DEVICE", self.widget)
@@ -573,7 +882,10 @@ class _HealthRun(QRunnable):
             findings = health.run_all(self.path)
         except Exception as error:  # a check must never take the editor down
             findings = [health.Finding(health.ERROR, "Health check failed", str(error))]
-        self.signals.done.emit(findings)
+        try:
+            self.signals.done.emit(findings)
+        except RuntimeError:
+            pass  # the editor closed while the checks ran
 
 
 class HealthPage:

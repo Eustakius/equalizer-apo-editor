@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QSystemTrayIcon,
     QToolBar,
     QToolButton,
     QVBoxLayout,
@@ -42,6 +43,7 @@ from ..dsp import analysis as dsp_analysis
 from ..dsp import curves
 from ..paths import default_config_path, find_config_dir
 from . import icons
+from .accountpage import AccountPage
 from .analysispanel import AnalysisPanel
 from .chain import ChainFilter, ChainModel, ChainView
 from .dialogs import BackupDialog, SettingsDialog, ShareDialog
@@ -108,6 +110,7 @@ class MainWindow(QMainWindow):
         self.load(path or default_config_path())
         self.tray = TrayController(self)
         QTimer.singleShot(1500, self.health_page.run)
+        QTimer.singleShot(2500, self.account_page.reconnect)
         QTimer.singleShot(4000, lambda: self.check_for_updates(automatic=True))
 
     # ------------------------------------------------------------------
@@ -143,6 +146,10 @@ class MainWindow(QMainWindow):
         self.preset_action = a(
             "&Load preset…", self.load_preset, "Ctrl+L", icons.preset_icon(),
             "Replace the configuration with a preset, keeping this file",
+        )
+        self.save_preset_action = a(
+            "Save as &preset…", self.save_as_preset, "Ctrl+Alt+S", icons.save_as_icon(),
+            "Save the current configuration as a preset in your presets folder",
         )
         self.undo_action = a("&Undo", self.undo, "Ctrl+Z", icons.undo_icon())
         self.redo_action = a("&Redo", self.redo, "Ctrl+Y", icons.redo_icon())
@@ -235,6 +242,9 @@ class MainWindow(QMainWindow):
         self.health_page = HealthPage(self)
         self.add_page("health", "Health", icons.health_icon(), self.health_page.widget,
                       "Checks that Equalizer APO can actually process audio")
+        self.account_page = AccountPage(self)
+        self.add_page("account", "Account", icons.account_icon(), self.account_page.widget,
+                      "Sign in to sync and share presets")
         self._health_colour: str | None = None
         self.sidebar.pageChanged.connect(self._on_page_changed)
 
@@ -257,7 +267,8 @@ class MainWindow(QMainWindow):
         bar = self.menuBar()
         file_menu = bar.addMenu("&File")
         for action in (self.new_action, self.open_action, self.save_action,
-                       self.save_as_action, None, self.preset_action, self.import_action):
+                       self.save_as_action, None, self.preset_action, self.save_preset_action,
+                       self.import_action):
             file_menu.addSeparator() if action is None else file_menu.addAction(action)
         export_menu = file_menu.addMenu("&Export")
         for fmt in formats.EXPORTERS:
@@ -342,7 +353,15 @@ class MainWindow(QMainWindow):
         self._fill_add_menu(add_menu)
         self.add_button.setMenu(add_menu)
         bar.addWidget(self.add_button)
-        bar.addAction(self.preset_action)
+        bar.addSeparator()
+        # Labelled: icon-only preset buttons were mistaken for one another.
+        for action, label in ((self.preset_action, "Load preset"),
+                              (self.save_preset_action, "Save as preset")):
+            button = QToolButton(self)
+            button.setDefaultAction(action)
+            button.setText(label)
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            bar.addWidget(button)
 
         spacer = QWidget(self)
         spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -357,10 +376,11 @@ class MainWindow(QMainWindow):
         bar.addWidget(self.bypass_button)
 
         self.instant_button = QToolButton(self)
+        self.instant_button.setObjectName("instant")
         self.instant_button.setDefaultAction(self.instant_action)
-        self.instant_button.setText("Instant")
         self.instant_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
         bar.addWidget(self.instant_button)
+        self._sync_instant_button()
 
         self.peak_label = QLabel("Peak  —", self)
         self.peak_label.setObjectName("peakMeter")
@@ -466,6 +486,8 @@ class MainWindow(QMainWindow):
     def _on_page_changed(self, index: int) -> None:
         if index == self.pages.get("health"):
             self.health_page.run()
+        elif index == self.pages.get("autoeq"):
+            self.autoeq_page.activate()
 
     def show_page(self, key: str) -> None:
         index = self.pages.get(key)
@@ -510,6 +532,7 @@ class MainWindow(QMainWindow):
             (self.new_action, icons.new_icon), (self.open_action, icons.open_icon),
             (self.save_action, icons.save_icon), (self.save_as_action, icons.save_as_icon),
             (self.preset_action, icons.preset_icon), (self.undo_action, icons.undo_icon),
+            (self.save_preset_action, icons.save_as_icon),
             (self.redo_action, icons.redo_icon), (self.cut_action, icons.cut_icon),
             (self.copy_action, icons.copy_icon), (self.paste_action, icons.paste_icon),
             (self.add_filter_action, icons.add_icon), (self.find_action, icons.search_icon),
@@ -518,7 +541,7 @@ class MainWindow(QMainWindow):
             action.setIcon(icon())
         for key, icon in (("editor", icons.eq_icon), ("library", icons.library_icon),
                           ("autoeq", icons.headphones_icon), ("devices", icons.device_icon),
-                          ("measure", icons.measure_icon)):
+                          ("measure", icons.measure_icon), ("account", icons.account_icon)):
             if key in self.pages:
                 self.sidebar.set_icon(self.pages[key], icon())
         self.bypass_action.setIcon(icons.bypass_icon())
@@ -556,6 +579,9 @@ class MainWindow(QMainWindow):
             if answer != QMessageBox.Yes:
                 return
 
+        if _is_bypassed_text(text):
+            text = self._recover_from_bypass(path, text)
+
         self.path = path
         self.config_dir = os.path.dirname(os.path.abspath(path))
         self.lines = parse_config(text)
@@ -566,6 +592,49 @@ class MainWindow(QMainWindow):
         self.library_page.refresh()
         if self.autoeq_page.catalogue is not None and not self.autoeq_page.catalogue.sources:
             self.autoeq_page.catalogue = None  # retry in the new config folder
+
+    def _recover_from_bypass(self, path: str, text: str) -> str:
+        """The file is still the Bypass passthrough: the editor closed without
+        turning Bypass off (a crash, a forced shutdown). Offer the version from
+        just before Bypass, which set_bypass backed up, so audio is not left
+        unprocessed with every filter switched off."""
+        clean = None
+        for candidate in backup.list_backups(path):
+            try:
+                with open(candidate, "r", encoding="utf-8-sig", errors="replace") as handle:
+                    content = handle.read()
+            except OSError:
+                continue
+            if not _is_bypassed_text(content):
+                clean = (candidate, content)
+                break
+        name = os.path.basename(path)
+        if clean is None:
+            QMessageBox.warning(
+                self, "Bypass was left on",
+                f"{name} is still bypassed: every filter is switched off, so Equalizer "
+                "APO is not processing audio. No backup from before Bypass was found.\n\n"
+                "Switch the lines you want back on, or use File \u25b8 Restore backup.",
+            )
+            return text
+        answer = QMessageBox.question(
+            self, "Bypass was left on",
+            f"{name} is still bypassed: the editor closed before Bypass was turned off, "
+            "so Equalizer APO is not processing audio.\n\n"
+            f"Restore the version from {backup.describe(clean[0])}, saved just before Bypass?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+        )
+        if answer != QMessageBox.Yes:
+            return text
+        try:
+            backup.create_backup(path)
+            with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(clean[1])
+        except OSError as error:
+            QMessageBox.critical(self, "Bypass was left on", f"Could not restore it:\n{error}")
+            return text
+        self.statusBar().showMessage(f"Restored {name} from before Bypass", 8000)
+        return clean[1]
 
     def _reset_history(self) -> None:
         self._undo_stack.clear()
@@ -623,6 +692,44 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Load preset", f"Could not read it:\n{error}")
             return
         self.replace_lines(parse_config(text), f"Loaded {os.path.basename(path)}")
+        self._last_preset = os.path.basename(path)
+        self._last_preset_path = path
+        self.account_page.preset_used(path)
+
+    def save_as_preset(self) -> bool:
+        """Save the current chain as a preset file, without touching config.txt.
+
+        Opens in the folder the last preset was saved to (else the config's
+        Presets folder) with the loaded preset's name filled in, so loading a
+        preset and keeping a copy of it is two clicks.
+        """
+        folder = settings.get("presets/lastFolder") or os.path.join(self.config_dir, "Presets")
+        if not os.path.isdir(folder):
+            folder = os.path.join(self.config_dir, "Presets")
+        os.makedirs(folder, exist_ok=True)
+        last = getattr(self, "_last_preset_path", None)
+        name = os.path.basename(last) if last else "My preset.txt"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save as preset", os.path.join(folder, name),
+            "Configuration files (*.txt);;All files (*.*)",
+        )
+        if not path:
+            return False
+        if not path.lower().endswith(".txt"):
+            path += ".txt"
+        renumber_filters(self.lines)
+        try:
+            with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+                handle.write(serialize_config(self.lines))
+        except OSError as error:
+            QMessageBox.critical(self, "Save as preset", f"Could not write the preset:\n{error}")
+            return False
+        settings.set("presets/lastFolder", os.path.dirname(path))
+        self._last_preset_path = path
+        self.library_page.refresh()
+        self.account_page.preset_used(path, saved=True)
+        self.statusBar().showMessage(f"Saved preset {path}", 8000)
+        return True
 
     def replace_lines(self, lines: list[ConfigLine], message: str = "") -> None:
         """Swap the whole chain (preset, import, AutoEQ) as one undoable edit."""
@@ -649,6 +756,10 @@ class MainWindow(QMainWindow):
         self._set_dirty(False)
         self.chain_model.refresh_all()
         self.inspector.refresh()
+        if self.sender() is self.save_action:
+            # A visible answer to an explicit Save, which in instant mode has
+            # usually nothing new to write.
+            self.statusBar().showMessage(f"Saved {self.path}", 5000)
         return True
 
     def save_as(self) -> bool:
@@ -686,7 +797,14 @@ class MainWindow(QMainWindow):
         if (not self._quitting and settings.minimize_to_tray()
                 and self.tray is not None and self.tray.icon.isVisible()):
             self.hide()
-            self.tray.icon.showMessage("Still running", "The editor is in the notification area.")
+            if self._bypassed:
+                self.tray.icon.showMessage(
+                    "Bypass is still on",
+                    "Audio is not being equalized. Turn Bypass off from this icon's menu.",
+                    QSystemTrayIcon.Warning,
+                )
+            else:
+                self.tray.icon.showMessage("Still running", "The editor is in the notification area.")
             event.ignore()
             return
         self._quitting = False
@@ -698,6 +816,7 @@ class MainWindow(QMainWindow):
                 self.share_server.stop()
             if self.measure_page is not None:
                 self.measure_page.shutdown()
+            self.account_page.shutdown()
             if self.tray is not None:
                 self.tray.shutdown()
             event.accept()
@@ -965,9 +1084,14 @@ class MainWindow(QMainWindow):
         self.analysis.set_lines(self.lines, self.selected_index, self.config_dir)
 
     def _on_peak(self, peak: float) -> None:
-        if peak > 0.05:
+        self._last_peak = peak
+        if self._bypassed:
+            state, text = "bypass", "Bypassed"
+        elif peak > 0.05:
             state, text = "clip", f"Peak {peak:+.1f} dB"
-        elif peak > -1.0:
+        elif peak > -0.25 and not self._response_is_flat():
+            # Inside Auto preamp's 0.3 dB headroom. A flat chain at 0 dB is
+            # unity gain, which adds nothing that could clip.
             state, text = "warn", f"Peak {peak:+.1f} dB"
         else:
             state, text = "ok", f"Peak {peak:+.1f} dB"
@@ -976,7 +1100,16 @@ class MainWindow(QMainWindow):
         self.peak_label.style().unpolish(self.peak_label)
         self.peak_label.style().polish(self.peak_label)
 
+    def _response_is_flat(self) -> bool:
+        curves = self.analysis.graph.curves.values()
+        return all(not values or max(values) - min(values) < 0.05 for values in curves)
+
+    def _sync_instant_button(self) -> None:
+        on = self.instant_action.isChecked()
+        self.instant_action.setIconText("Instant: on" if on else "Instant: off")
+
     def _on_instant_toggled(self, enabled: bool) -> None:
+        self._sync_instant_button()
         if enabled and self.dirty:
             self._instant_timer.start()
 
@@ -1268,6 +1401,8 @@ class MainWindow(QMainWindow):
         self.bypass_action.blockSignals(True)
         self.bypass_action.setChecked(bypassed)
         self.bypass_action.blockSignals(False)
+        self.analysis.set_bypassed(bypassed)
+        self._on_peak(getattr(self, "_last_peak", 0.0))
         self.statusBar().showMessage(
             "Bypass on: Equalizer APO is passing audio through untouched" if bypassed
             else "Bypass off", 4000,
@@ -1493,6 +1628,14 @@ class MainWindow(QMainWindow):
     def _open_model(self, name: str) -> None:
         self.show_page("autoeq")
         self.autoeq_page.select(name)
+
+
+def _is_bypassed_text(text: str) -> bool:
+    """True for a file this editor wrote as the Bypass passthrough."""
+    for line in text.splitlines()[:3]:
+        if BYPASS_NOTE in line:
+            return True
+    return False
 
 
 def _same_text(a: str, b: str) -> bool:

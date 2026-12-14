@@ -1,0 +1,36 @@
+# Auth settings for the ApoEditor Supabase project. Push from the cloud/ folder:
+#   npx supabase config diff --remote=fxjnwzvetvacgqyoomoy
+#   npx supabase config push --remote=fxjnwzvetvacgqyoomoy
+# A push writes CLI defaults for every setting this file leaves out, so the
+# project's current values are pinned here too. Check `config diff` first.
+#
+# Email links land on ApoEditor's link catcher (apoeditor/linkcatcher.py,
+# cloud.REDIRECT_URL). Email templates cannot be changed: free-tier projects
+# on Supabase's built-in mailer refuse it (entitlement_required).
+project_id = "fxjnwzvetvacgqyoomoy"
+
+[api]
+
+[db.pooler]
+default_pool_size = 15
+max_client_conn = 200
+
+[storage.vector]
+enabled = false
+
+[auth]
+site_url = "http://127.0.0.1:47615/"
+# PC: ApoEditor's link catcher. Phone: APOM's deep link (cloud/AuthLink.kt).
+additional_redirect_urls = ["http://127.0.0.1:47615/", "apom://auth"]
+
+[auth.mfa.totp]
+enroll_enabled = true
+verify_enabled = true
+
+[auth.sms]
+enable_confirmations = true
+
+[auth.email]
+enable_confirmations = true
+max_frequency = "1m"
+otp_length = 8

@@ -311,6 +311,20 @@ def headphones_icon() -> QIcon:
     return _finish(pixmap, painter)
 
 
+def account_icon() -> QIcon:
+    """Head and shoulders with a sync dot: the account page."""
+    pixmap, painter = _canvas()
+    painter.drawEllipse(QPointF(10.0, 6.8), 3.2, 3.2)
+    shoulders = QPainterPath()
+    shoulders.moveTo(3.5, 17.0)
+    shoulders.cubicTo(4.0, 12.0, 16.0, 12.0, 16.5, 17.0)
+    painter.drawPath(shoulders)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(_ACCENT))
+    painter.drawEllipse(QPointF(15.5, 4.5), 2.0, 2.0)
+    return _finish(pixmap, painter)
+
+
 def health_icon(colour: str | None = None) -> QIcon:
     """Pulse line: the health page. `colour` tints it by worst finding."""
     pixmap, painter = _canvas()

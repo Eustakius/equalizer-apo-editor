@@ -552,6 +552,21 @@ QLineEdit, QSpinBox, QDoubleSpinBox {{
     min-height: 22px;
 }}
 
+/* Words, not numbers: email, password. */
+QLineEdit#plain {{
+    font-family: "Segoe UI", sans-serif;
+}}
+
+QPlainTextEdit, QTextEdit {{
+    background-color: {theme.bg_input};
+    color: {theme.text_primary};
+    border: 1px solid {theme.border_default};
+    border-radius: 4px;
+    font-family: Consolas, "Cascadia Code", "JetBrains Mono", monospace;
+    font-size: 12px;
+    selection-background-color: {theme.accent_deep};
+}}
+
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
     border-color: {theme.border_hover};
 }}
@@ -758,7 +773,17 @@ QPushButton:default, QPushButton#primary {{
     color: #ffffff;
 }}
 
-QPushButton:disabled {{
+QPushButton:default:hover, QPushButton#primary:hover {{
+    background-color: {theme.accent_deep};
+    border-color: {theme.accent_highlight};
+}}
+
+/* The id selector above outranks a bare :disabled, so a disabled primary
+   button needs its own rule or it keeps looking clickable. */
+QPushButton:disabled,
+QPushButton:default:disabled,
+QPushButton#primary:disabled {{
+    background-color: {theme.bg_input};
     color: {theme.text_muted};
     border-color: {theme.border_muted};
 }}
@@ -863,6 +888,7 @@ QLabel#peakMeter {{
 QLabel#peakMeter[state="ok"] {{ color: {theme.good}; }}
 QLabel#peakMeter[state="warn"] {{ color: {theme.warn}; border-color: {theme.warn}; }}
 QLabel#peakMeter[state="clip"] {{ color: #ffffff; background-color: {theme.danger}; border-color: {theme.danger}; }}
+QLabel#peakMeter[state="bypass"] {{ color: {theme.text_secondary}; border-color: {theme.border_default}; }}
 
 QToolButton:checked {{
     background-color: {theme.bg_row_selected};

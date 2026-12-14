@@ -1,6 +1,6 @@
 # Upgrade progress
 
-Plan: `C:\Users\A S U S\.claude\plans\quiet-cooking-panda.md`. Branch `feat/upgrade`, one commit per phase.
+Plan kept locally. Branch `feat/upgrade`, one commit per phase.
 Read this file first when resuming.
 
 ## State
@@ -16,6 +16,36 @@ Read this file first when resuming.
 - [x] Phase 7 — `update.py` (opt-in, daily, notice only), About, version 2.0.0, `.github/workflows/ci.yml` (tests + tagged lean/Pro release, signing only with SIGNING_CERT), `packaging/` winget + Scoop (hash placeholders until first release), README rewrite + new screenshot. Done here: the proposed CI session was never started
 
 APOM receiver runs in its own session in `D:\APOM`.
+
+## Accounts and preset sync (plan: Phase A PC, B APOM sync, C APOM parity)
+- [x] A — `cloud/schema.sql` (presets + device_state, RLS), `cloud.py` (urllib REST client, DPAPI refresh
+  token), `sync.py` (Presets top level + `Voicings`, index in `data_dir()/sync.json`, tombstones,
+  conflict copies, sync trash), Account page (`ui/accountpage.py`), Preferences Project URL/anon key,
+  active preset set on load/save and followed (30 s poll + window activation), sync on sign-in/5 min/save;
+  tests `test_cloud` + `test_gui_account` against `tests/fake_supabase.py`
+- [x] A live run: project `apoeditor` (ref fxjnwzvetvacgqyoomoy, ap-southeast-1, org vashorifiel) created via
+  `npx supabase` CLI, schema applied, URL + publishable key baked into `cloud.DEFAULT_URL/DEFAULT_ANON_KEY`.
+  Live checks (auth, refresh, sync incl. conflict/tombstone, share code signed out, RLS isolation, active
+  preset) all pass; test users deleted. Publishable keys go in `apikey` only, never `Authorization`.
+- Email: built-in mailer only sends to org team addresses and templates cannot be changed on free tier.
+  Decided 2026-12-10: no custom SMTP (user declined Gmail SMTP); just the owner for now.
+- Email links: Auth site_url + redirect allow list = `http://127.0.0.1:47615/` (pushed from
+  `cloud/supabase/config.toml`). `linkcatcher.py` listens there while signed out with a pending email, takes
+  the session from the URL fragment (Origin/Host checked, email must match the awaited one), signs in;
+  recovery links then ask for a new password. Phase B: APOM needs its own way (deep link or local listener).
+- [~] B — APOM sync data layer done in `D:\APOM\app\src\main\java\com\apom\eq\cloud\` (Cloud.kt, TokenStore.kt,
+  PresetSync.kt, AuthLink.kt; tests CloudSyncTest + opt-in LiveCloudTest, run via gradle.bat with JDK 21).
+  `apom://auth` is in the Supabase redirect allow list. Not done: manifest deep-link intent-filter, ViewModel
+  wiring, Account screen (goes into the new UI). Android PATCH via HttpURLConnection unverified on device.
+- [ ] APOM remake (user, 2026-12-10): rebuild UI/UX from scratch. Decided: all three layouts (Wavelet-style home,
+  graph-first editor, slider board view), PC editor's dark look. Backend audit report: `D:\APOM\docs\BACKEND_AUDIT.md`
+  (C1-C3 critical System EQ issues, H1 Android 15 boot crash, H4 convolver). Pending user choice: fix C1-C3 first
+  or start UI first.
+- Fixed 2026-12-10: sync judged remote changes by updated_at, so share/unshare looked like edits (PC + APOM).
+- [ ] C — APOM parity (DSP Copy/Delay, AutoEQ online + fitter, editor, Measure)
+
+Fixed: `test_gui_chain` segfaulted in ~half of runs (also on 4819417). `ChainModel.toggle_collapsed` emitted a bare
+`layoutChanged`, leaving the proxy's persistent indexes dangling; collapse is now a filter invalidation.
 
 ## Settled decisions
 - Heavy features (analyzer, measurement) are an optional Pro extra; lean build stays ~60 MB.
