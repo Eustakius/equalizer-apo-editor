@@ -1,0 +1,45 @@
+[package]
+name = "apoeditor-rust"
+version = "2.1.0"
+edition = "2024"
+license = "MIT"
+description = "Configuration Editor for Equalizer APO (Rust)"
+publish = false
+
+[lib]
+name = "apoeditor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ApoEditorRust"
+path = "src/main.rs"
+
+[dependencies]
+# Drawn by the processor: OpenGL would load the graphics driver into the process,
+# about 80 MB of memory for a window this simple.
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "raw-window-handle-06"] }
+rfd = "0.15"
+regex-lite = "0.1"
+arboard = { version = "3", default-features = false }
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Fast enough to judge the interface without waiting for a release build.
+[profile.dev]
+opt-level = 1
+debug = 0
+[profile.dev.package."*"]
+opt-level = 2
+
+# Runs its own event loop on the main thread, which the test harness cannot.
+[[test]]
+name = "window"
+harness = false

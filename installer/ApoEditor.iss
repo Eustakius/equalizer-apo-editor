@@ -3,6 +3,11 @@
 ;   iscc installer\ApoEditor.iss                 (lean build, dist\ApoEditor)
 ;   iscc /DFlavor=Pro installer\ApoEditor.iss    (Pro build, dist\ApoEditorPro)
 ;
+; Setup asks which version to install: the full one, or the Rust one
+; (rust\, taken from dist\ApoEditorRust). Both use the same folder and AppId,
+; so installing one replaces the other and running setup again switches back.
+; Silently: /COMPONENTS=full or /COMPONENTS=rust.
+;
 ; Installs to %LOCALAPPDATA%\Programs\ApoEditor without admin rights, upgrades
 ; an earlier install in place (same AppId), and registers an uninstaller in
 ; Apps & Features. After installing it repoints shortcuts that still open an
@@ -26,18 +31,17 @@
 #define ApoVersionMS "$00010004"
 #define ApoVersionLS "$00020000"
 #define AppName "ApoEditor"
-#define AppVersion "2.0.0"
+#define AppVersion "2.1.0"
 #define BuildName "ApoEditor" + Flavor
 #define ExeName BuildName + ".exe"
-; The other edition's exe, removed when a copy is updated in place.
-#define OtherExe (Flavor == "Pro" ? "ApoEditor.exe" : "ApoEditorPro.exe")
+#define RustName "ApoEditorRust"
 #define Root ".."
 
 [Setup]
 AppId={{6B0C7E3A-6E7B-4E52-9A0C-5E2B8F1D7A41}
 AppName=Configuration Editor for Equalizer APO
 AppVersion={#AppVersion}
-AppVerName=ApoEditor {#AppVersion}{#Flavor == "Pro" ? " Pro" : ""}
+AppVerName=ApoEditor {#AppVersion}
 AppPublisher=Eustakius
 AppPublisherURL=https://github.com/Eustakius/equalizer-apo-editor
 AppSupportURL=https://github.com/Eustakius/equalizer-apo-editor/issues
@@ -50,8 +54,8 @@ PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#Root}\dist
 OutputBaseFilename=ApoEditor{#Flavor}-Setup-{#AppVersion}
 SetupIconFile={#Root}\docs\ApoEditor.ico
-UninstallDisplayIcon={app}\{#ExeName}
-UninstallDisplayName=ApoEditor {#AppVersion}{#Flavor == "Pro" ? " Pro" : ""}
+UninstallDisplayIcon={app}\{code:ChosenExe}
+UninstallDisplayName=ApoEditor {#AppVersion}{code:ChosenEdition}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -62,6 +66,19 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile={#Root}\LICENSE
 
+; One custom type, so that setup shows just the two choices.
+[Types]
+Name: "custom"; Description: "Version"; Flags: iscustom
+
+[Components]
+Name: "full"; Description: "Full version: every page (AutoEQ, Library, Devices, Health and more)"; Types: custom; Flags: exclusive
+Name: "rust"; Description: "Rust version: the Editor page only, but it starts faster and uses less memory"; Flags: exclusive
+
+[Messages]
+WizardSelectComponents=Choose a version
+SelectComponentsDesc=Which version of ApoEditor do you want?
+SelectComponentsLabel2=The one you pick replaces the one you have. Your configuration, presets and backups stay, and so does Equalizer APO. Run this setup again to switch back.
+
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
 Name: "stockentry"; Description: "Make Equalizer APO's ""Configuration Editor"" Start-menu entry open ApoEditor"; GroupDescription: "Shortcuts:"
@@ -71,20 +88,23 @@ Name: "apoupdate"; Description: "Update Equalizer APO to {#ApoVersion}"; GroupDe
 [InstallDelete]
 ; A previous version's bundled libraries must not mix with this one's.
 Type: filesandordirs; Name: "{app}\_internal"
-Type: files; Name: "{app}\{#OtherExe}"
+Type: files; Name: "{app}\ApoEditor.exe"
+Type: files; Name: "{app}\ApoEditorPro.exe"
+Type: files; Name: "{app}\{#RustName}.exe"
 
 [Files]
-Source: "{#Root}\dist\{#BuildName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Root}\dist\{#BuildName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: full
+Source: "{#Root}\dist\{#RustName}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: rust
 Source: "vendor\{#ApoInstaller}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Tasks: apoinstall apoupdate
 Source: "vendor\EqualizerAPO-NOTICE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Comment: "Equalizer APO configuration editor"
-Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#ExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\{#AppName}"; Filename: "{app}\{code:ChosenExe}"; WorkingDir: "{app}"; Comment: "Equalizer APO configuration editor"
+Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{code:ChosenExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
 Filename: "{tmp}\{#ApoInstaller}"; Verb: "runas"; Flags: shellexec waituntilterminated; StatusMsg: "Running the Equalizer APO installer (it asks for administrator rights and which devices to use)..."; Tasks: apoinstall apoupdate
-Filename: "{app}\{#ExeName}"; Description: "Open ApoEditor"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{code:ChosenExe}"; Description: "Open ApoEditor"; Flags: nowait postinstall skipifsilent
 
 [Code]
 #include "scan.iss"
@@ -92,6 +112,24 @@ Filename: "{app}\{#ExeName}"; Description: "Open ApoEditor"; Flags: nowait posti
 const
   StateKey = 'Software\ApoEditor\Installer';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0C7E3A-6E7B-4E52-9A0C-5E2B8F1D7A41}_is1';
+
+{ -- The chosen version --------------------------------------------------------- }
+
+function ChosenExe(Param: String): String;
+begin
+  if WizardIsComponentSelected('rust') then
+    Result := '{#RustName}.exe'
+  else
+    Result := '{#ExeName}';
+end;
+
+function ChosenEdition(Param: String): String;
+begin
+  if WizardIsComponentSelected('rust') then
+    Result := ' (Rust version)'
+  else
+    Result := '{#Flavor == "Pro" ? " Pro" : ""}';
+end;
 
 { -- Equalizer APO detection ------------------------------------------------- }
 
@@ -140,17 +178,13 @@ end;
    before the directory is final, and expanding it that early raises an error. *)
 function InstalledExe(): String;
 begin
-  Result := AddBackslash(WizardDirValue()) + '{#ExeName}';
+  Result := AddBackslash(WizardDirValue()) + ChosenExe('');
 end;
 
 { Any ApoEditor build other than the one this setup installs. }
 function IsOldCopy(const Target: String): Boolean;
-var
-  Name: String;
 begin
-  Name := Lowercase(ExtractFileName(Target));
-  Result := ((Name = 'apoeditor.exe') or (Name = 'apoeditorpro.exe'))
-    and (CompareText(Target, InstalledExe()) <> 0);
+  Result := IsEditorExe(ExtractFileName(Target)) and (CompareText(Target, InstalledExe()) <> 0);
 end;
 
 { Older copies that may be deleted: not this install, not inside a source checkout. }
@@ -388,7 +422,7 @@ end;
   the chosen options will do. }
 function Detection(const Space, NewLine: String; Final: Boolean): String;
 var
-  Previous, ApoVersion, ApoPath, Note: String;
+  Previous, ApoVersion, ApoPath, Note, Edition: String;
   Packed: Int64;
   I, Links, Shown: Integer;
 begin
@@ -432,15 +466,19 @@ begin
       Result := Result + '  (left as it is)';
   end;
 
+  { The page that asks for the version comes later. }
+  Edition := '';
+  if Final then
+    Edition := ChosenEdition('');
   Result := Result + NewLine + NewLine + 'ApoEditor' + NewLine + Space;
   if Previous <> '' then
-    Result := Result + 'Installed ' + Previous + ': will be updated to {#AppVersion}{#Flavor == "Pro" ? " Pro" : ""}'
+    Result := Result + 'Installed ' + Previous + ': will be updated to {#AppVersion}' + Edition
   else if Copies.Count = 1 then
-    Result := Result + 'Found 1 earlier copy: this setup updates you to {#AppVersion}{#Flavor == "Pro" ? " Pro" : ""}'
+    Result := Result + 'Found 1 earlier copy: this setup updates you to {#AppVersion}' + Edition
   else if Copies.Count > 1 then
-    Result := Result + Format('Found %d earlier copies: this setup updates you to {#AppVersion}{#Flavor == "Pro" ? " Pro" : ""}', [Copies.Count])
+    Result := Result + Format('Found %d earlier copies: this setup updates you to {#AppVersion}', [Copies.Count]) + Edition
   else
-    Result := Result + 'No earlier copy found: new install of {#AppVersion}{#Flavor == "Pro" ? " Pro" : ""}';
+    Result := Result + 'No earlier copy found: new install of {#AppVersion}' + Edition;
   for I := 0 to Registered.Count - 1 do
     Result := Result + NewLine + Space + 'Installed in Apps & Features as: ' + Registered[I];
   Result := Result + NewLine + Space + 'Settings, presets and backups are kept.';

@@ -1,0 +1,300 @@
+import { Theme } from "theme.slint";
+import { CheckBox, Choice, Label, ToolButton } from "widgets.slint";
+
+export struct Curve {
+    /// Shown in the legend when there is more than one.
+    name: string,
+    path: string,
+    tint: color,
+    dashed: bool,
+    thickness: length,
+}
+
+export struct GraphNode {
+    x: length,
+    y: length,
+    label: string,
+    enabled: bool,
+    selected: bool,
+    hovered: bool,
+}
+
+export struct Tick {
+    position: length,
+    label: string,
+}
+
+export global GraphData {
+    in property <[Curve]> curves;
+    in property <[GraphNode]> nodes;
+    in property <[Tick]> columns;
+    in property <[Tick]> levels;
+    in property <string> grid-minor;
+    in property <string> grid-major;
+    in property <string> area;
+    in property <string> area-line;
+    in property <length> zero;
+    /// Magnitude mode: nodes and the clipping zone make sense.
+    in property <bool> magnitude: true;
+    in property <string> title: "Magnitude (dB)";
+    /// Something the curve leaves out or assumes.
+    in property <string> note;
+    in property <bool> bypassed;
+
+    in property <bool> hover;
+    in property <length> hover-x;
+    in property <length> hover-y;
+    in property <string> hover-text;
+    in property <bool> over-node;
+
+    in property <[string]> modes;
+    in property <[string]> rates;
+    in property <[string]> layouts;
+    in property <[string]> ranges;
+    in property <bool> whole-file: true;
+    in property <int> overlays;
+
+    callback resized(width: length, height: length);
+    callback pressed(x: length, y: length);
+    callback moved(x: length, y: length, fine: bool);
+    callback released();
+    callback left();
+    callback added(x: length, y: length);
+    callback scrolled(x: length, y: length, delta: length) -> bool;
+    /// Whether a node is there to show the menu for.
+    callback menu-requested(x: length, y: length) -> bool;
+    callback option-changed(option: string, index: int);
+}
+
+// A path in the plot's own pixels.
+component Line inherits Path {
+    width: 100%;
+    height: 100%;
+    viewbox-width: self.width / 1px;
+    viewbox-height: self.height / 1px;
+    fit: fill;
+}
+
+export component Graph inherits Rectangle {
+    in property <[string]> filter-types;
+    callback command(name: string);
+    callback filter-type-picked(index: int);
+
+    plot := Rectangle {
+        x: 44px;
+        y: 6px;
+        width: max(1px, parent.width - self.x - 14px);
+        height: max(1px, parent.height - self.y - 24px);
+        background: Theme.plot;
+        border-radius: Theme.radius;
+        clip: true;
+        changed width => { GraphData.resized(self.width, self.height); }
+        changed height => { GraphData.resized(self.width, self.height); }
+        init => { GraphData.resized(self.width, self.height); }
+
+        if GraphData.magnitude && GraphData.zero > 0: Rectangle {
+            y: 0;
+            height: GraphData.zero;
+            background: Theme.clip-zone;
+        }
+        Line { commands: GraphData.grid-minor; stroke: Theme.grid-minor; stroke-width: 1px; }
+        Line { commands: GraphData.grid-major; stroke: Theme.grid-major; stroke-width: 1px; }
+        Rectangle { y: GraphData.zero; height: 1px; background: Theme.zero-line; }
+        Text {
+            x: 10px;
+            y: 6px;
+            text: GraphData.magnitude ? GraphData.title + "   ·   drag nodes  ·  scroll for Q  ·  double-click to add" : GraphData.title;
+            color: Theme.text-muted;
+            font-size: 11px;
+        }
+
+        HorizontalLayout {
+            x: parent.width - self.preferred-width - 10px;
+            y: 6px;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            spacing: 12px;
+            if GraphData.note != "": Text { text: GraphData.note; color: Theme.warn; font-size: 11px; }
+            if GraphData.bypassed: Text { text: "BYPASSED   ·   you hear the flat orange line"; color: Theme.warn; font-size: 11px; }
+            for curve in GraphData.curves: Text { text: curve.name; color: curve.tint; font-size: 11px; font-weight: 700; }
+        }
+
+        Line { commands: GraphData.area; fill: Theme.accent.with-alpha(0.14); }
+        Line { commands: GraphData.area-line; stroke: Theme.accent.with-alpha(0.5); stroke-width: 1px; }
+        for curve in GraphData.curves: Rectangle {
+            if !curve.dashed: Line {
+                commands: curve.path;
+                stroke: curve.tint;
+                stroke-width: curve.thickness;
+                stroke-line-join: round;
+            }
+            if curve.dashed: Line {
+                commands: curve.path;
+                stroke: curve.tint;
+                stroke-width: curve.thickness;
+                stroke-dash-array: [6px, 5px];
+            }
+        }
+        if GraphData.bypassed: Rectangle {
+            y: GraphData.zero - 0.5px;
+            height: 2px;
+            background: Theme.warn;
+        }
+
+        if GraphData.hover: Rectangle {
+            x: GraphData.hover-x;
+            width: 1px;
+            background: Theme.text-muted.with-alpha(0.45);
+        }
+        if GraphData.hover: Rectangle {
+            x: GraphData.hover-x - 3px;
+            y: GraphData.hover-y - 3px;
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.text;
+        }
+
+        for node in GraphData.nodes: Rectangle {
+            property <length> size: node.selected ? 16px : node.hovered ? 14px : 12px;
+            x: node.x;
+            y: node.y;
+            width: 0;
+            height: 0;
+            if node.selected || node.hovered: Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: Theme.accent.with-alpha(0.22);
+            }
+            Rectangle {
+                width: parent.size;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: node.enabled ? Theme.accent : Theme.plot;
+                border-width: 2px;
+                border-color: node.enabled ? Theme.plot : Theme.text-muted;
+                animate width { duration: Theme.motion; }
+            }
+            Text {
+                y: -self.height - (node.selected || node.hovered ? 13px : 7px);
+                text: node.label;
+                font-size: 11px;
+                font-weight: node.selected ? 700 : 400;
+                color: node.enabled ? Theme.text : Theme.text-muted;
+            }
+        }
+
+        if GraphData.hover && GraphData.hover-text != "": Rectangle {
+            width: readout.preferred-width + 16px;
+            height: 24px;
+            x: GraphData.hover-x + 12px + self.width < parent.width ? GraphData.hover-x + 12px : GraphData.hover-x - 12px - self.width;
+            y: 26px;
+            background: Theme.flyout;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            readout := Text { text: GraphData.hover-text; color: Theme.text; font-size: 12px; }
+        }
+
+        touch := TouchArea {
+            mouse-cursor: GraphData.over-node ? (self.pressed ? grabbing : grab) : crosshair;
+            changed has-hover => { if !self.has-hover { GraphData.left(); } }
+            double-clicked => { GraphData.added(self.mouse-x, self.mouse-y); }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.move {
+                    GraphData.moved(self.mouse-x, self.mouse-y, event.modifiers.shift);
+                } else if event.kind == PointerEventKind.down {
+                    if event.button == PointerEventButton.left {
+                        GraphData.pressed(self.mouse-x, self.mouse-y);
+                    }
+                } else if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                    GraphData.released();
+                    // Not on the press: Windows gives the release to an open menu.
+                    if event.kind == PointerEventKind.up && event.button == PointerEventButton.right
+                        && GraphData.menu-requested(self.mouse-x, self.mouse-y) {
+                        menu.show({ x: self.mouse-x, y: self.mouse-y });
+                    }
+                }
+            }
+            scroll-event(event) => {
+                if event.delta-y != 0 && GraphData.scrolled(self.mouse-x, self.mouse-y, event.delta-y) { accept } else { reject }
+            }
+        }
+        // Empty, so it never reacts to a right-click by itself.
+        menu := ContextMenuArea {
+            x: 0;
+            y: 0;
+            width: 0;
+            height: 0;
+            Menu {
+                Menu {
+                    title: "Type";
+                    for type[i] in root.filter-types: MenuItem {
+                        title: type;
+                        activated => { root.filter-type-picked(i); }
+                    }
+                }
+                MenuItem { title: "Enable / disable"; activated => { root.command("toggle"); } }
+                MenuItem { title: "Duplicate"; activated => { root.command("duplicate"); } }
+                MenuSeparator { }
+                MenuItem { title: "Remove"; activated => { root.command("delete"); } }
+            }
+        }
+    }
+
+    for tick in GraphData.columns: Text {
+        x: clamp(plot.x + tick.position - self.width / 2, 0px, root.width - self.width - 2px);
+        y: plot.y + plot.height + 5px;
+        text: tick.label;
+        color: Theme.text-muted;
+        font-size: 11px;
+    }
+    for tick in GraphData.levels: Text {
+        x: 0;
+        width: plot.x - 8px;
+        horizontal-alignment: right;
+        y: clamp(plot.y + tick.position - self.height / 2, 0px, root.height - self.height);
+        text: tick.label;
+        color: Theme.text-muted;
+        font-size: 11px;
+    }
+}
+
+export component GraphOptions inherits HorizontalLayout {
+    callback command(name: string);
+    height: 32px;
+    spacing: 8px;
+    Label { text: "Show"; }
+    Choice { width: 136px; label: "Show"; options: GraphData.modes; picked(i) => { GraphData.option-changed("mode", i); } }
+    Label { text: "Rate"; }
+    Choice { width: 118px; label: "Rate"; options: GraphData.rates; index: 1; picked(i) => { GraphData.option-changed("rate", i); } }
+    Label { text: "Channels"; }
+    Choice { width: 190px; label: "Channels"; options: GraphData.layouts; picked(i) => { GraphData.option-changed("layout", i); } }
+    Label { text: "Range"; }
+    Choice { width: 100px; label: "Range"; options: GraphData.ranges; picked(i) => { GraphData.option-changed("range", i); } }
+    CheckBox {
+        text: "Whole file";
+        checked: GraphData.whole-file;
+        tip: "Off: show the response only up to the selected line";
+        toggled => { GraphData.option-changed("whole", GraphData.whole-file ? 0 : 1); }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    compare := ToolButton {
+        text: GraphData.overlays > 0 ? "Compare (" + GraphData.overlays + ")" : "Compare";
+        trailing: @image-url("icons/chevron-down.svg");
+        tip: "Overlay a snapshot or another preset";
+        clicked => { menu.show({ x: 0, y: self.height + 2px }); }
+        menu := ContextMenuArea {
+            x: 0;
+            y: 0;
+            width: 0;
+            height: 0;
+            Menu {
+                MenuItem { title: "Snapshot current curve"; activated => { root.command("snapshot"); } }
+                MenuItem { title: "Overlay a preset..."; activated => { root.command("overlay"); } }
+                MenuItem { title: "Clear comparison"; enabled: GraphData.overlays > 0; activated => { root.command("clear-overlays"); } }
+            }
+        }
+    }
+}

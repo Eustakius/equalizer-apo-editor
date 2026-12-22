@@ -7,11 +7,12 @@ Run with:
 
 import os
 import sys
+import tempfile
+import wave
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["APOEDITOR_SETTINGS_ORG"] = "ApoEditorTests"
-import tempfile as _tempfile
-os.environ.setdefault("APOEDITOR_DATA_DIR", _tempfile.mkdtemp(prefix="apoeditor-test-"))
+os.environ.setdefault("APOEDITOR_DATA_DIR", tempfile.mkdtemp(prefix="apoeditor-test-"))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from unittest.mock import patch
@@ -44,24 +45,25 @@ def select_convolution(win):
 
 def main():
     print("--- Running Convolution GUI Integration Test ---")
-    config_path = r"D:\Apo\config\config.txt"
-    target_wav = r"D:\Apo\Convolution\ASH-IR-Dataset\BRIRs\R11\BRIR_R11_P1_E0_A0.wav"
-    expected_rel = r"..\Convolution\ASH-IR-Dataset\BRIRs\R11\BRIR_R11_P1_E0_A0.wav"
+    # Laid out like an Equalizer APO folder, but never the real one: saving
+    # there would be heard.
+    folder = tempfile.TemporaryDirectory()
+    config_path = os.path.join(folder.name, "config", "config.txt")
+    target_wav = os.path.join(folder.name, "Convolution", "room.wav")
+    expected_rel = r"..\Convolution\room.wav"
+    for path in (config_path, target_wav):
+        os.mkdir(os.path.dirname(path))
+    with open(config_path, "w", encoding="utf-8") as f:
+        f.write("Preamp: -3 dB\n")
+    with wave.open(target_wav, "wb") as f:
+        f.setparams((2, 2, 48000, 0, "NONE", ""))
+        f.writeframes(b"\xff\x3f\xff\x3f" + bytes(4 * 63))
 
-    if not (os.path.isfile(target_wav) and os.path.isfile(config_path)):
-        # This test drives the author's own Equalizer APO install; elsewhere
-        # (CI, other machines) there is nothing to run it against.
-        print("SKIP  needs D:/Apo with the ASH-IR dataset")
-        return
-
-    with open(config_path, "r", encoding="utf-8") as f:
-        orig_content = f.read()
-
-    try:
-        # 1. Launch ApoEditor and load D:\Apo\config\config.txt
+    with folder:
+        # 1. Launch ApoEditor and load the configuration
         win = MainWindow(path=config_path)
         check("MainWindow initialized and loaded path", win.path == config_path)
-        check("MainWindow config_dir matches config parent", win.config_dir.lower() == r"d:\apo\config")
+        check("MainWindow config_dir matches config parent", win.config_dir == os.path.dirname(config_path))
 
         # 2. Locate or insert a Convolution: line, and open it in the inspector
         conv_widget = select_convolution(win)
@@ -146,9 +148,6 @@ def main():
         print(f"\n{len(FAILURES)} failure(s)")
         if FAILURES:
             sys.exit(1)
-    finally:
-        with open(config_path, "w", encoding="utf-8") as f:
-            f.write(orig_content)
 
 
 if __name__ == "__main__":

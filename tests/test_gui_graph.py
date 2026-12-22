@@ -54,6 +54,55 @@ def node_point(graph, row):
                   round(graph._y_for(node.value, low, high, rect)))
 
 
+ECHO = """Preamp: -10 dB
+Filter 1: ON PK Fc 1000 Hz Gain 9 dB Q 1
+Copy: L2=R R2=L
+Channel: L2 R2
+Preamp: -15 dB
+Filter 2: ON PK Fc 300 Hz Gain 3 dB Q 1
+Copy: L=L+L2 R=R+R2
+Channel: L R
+"""
+
+
+def test_echo(folder):
+    """A config with channels of its own, as the cinema presets have."""
+    path = os.path.join(folder, "echo.txt")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(ECHO)
+    win = MainWindow(path)
+    win.instant_action.setChecked(False)
+    win.resize(1200, 800)
+    win.show()
+    win._refresh_analysis()
+    app.processEvents()
+    graph = win.analysis.graph
+
+    check("echo filters sit at the echo's level", [n.value for n in graph.nodes] == [-1.0, -22.0],
+          str([n.value for n in graph.nodes]))
+    start = node_point(graph, 5)
+    QTest.mousePress(graph, Qt.LeftButton, Qt.NoModifier, start)
+    QTest.mouseMove(graph, start + QPoint(30, 0))
+    QTest.mouseMove(graph, start + QPoint(60, 0))
+    QTest.mouseRelease(graph, Qt.LeftButton, Qt.NoModifier, start + QPoint(60, 0))
+    line = win.lines[5]
+    check("dragging an echo filter sideways keeps its gain",
+          line.fc > 300 and abs(line.gain - 3) < 0.6, f"{line.fc} Hz {line.gain} dB")
+    win.undo()
+
+    win.auto_preamp()
+    gains = [l.gain for l in win.lines if l.key == "preamp"]
+    check("auto preamp leaves the echo's preamp alone", len(gains) == 2 and gains[1] == -15.0, str(gains))
+    peak = analysis.peak_gain_db(analysis.compute_response(win.lines, analysis.log_frequencies()))
+    check("and the echo config peaks just below 0 dB", -1.0 < peak <= 0.0, f"{peak:+.2f}")
+    win.undo()
+    check("one undo takes auto preamp back",
+          [l.gain for l in win.lines if l.key == "preamp"] == [-10.0, -15.0])
+
+    win.dirty = False
+    win.close()
+
+
 def main():
     points = curves.parse_curve(REW_EXPORT)
     check("curve parser skips headers", points == [(20.0, 75.0), (1000.0, 80.0), (20000.0, 70.0)],
@@ -124,6 +173,7 @@ def main():
 
         win.dirty = False  # skip the unsaved-changes prompt
         win.close()
+        test_echo(folder)
 
     print("\nALL PASS" if not FAILURES else f"\n{len(FAILURES)} FAILED: {FAILURES}")
     return 1 if FAILURES else 0

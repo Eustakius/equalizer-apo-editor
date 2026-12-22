@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import os
 
-from ..config.model import FilterLine, IncludeLine, PreampLine, fmt_num
+from ..config.model import FilterLine, IncludeLine, fmt_num
 from ..config.parser import parse_config, serialize_config
 from ..dsp import analysis
 
@@ -79,7 +79,7 @@ def export_wavelet(lines, base_dir: str | None = None, fs: float = 48000.0) -> s
     """
     freqs = [float(f) for f in wavelet_frequencies()]
     response = analysis.compute_response(
-        [line for line in lines if not isinstance(line, PreampLine)],
+        analysis.without_main_preamp(lines),
         freqs, fs=fs, base_dir=base_dir, compute_ir=True,
     )["L"]
     gains = analysis.magnitude_db(response)

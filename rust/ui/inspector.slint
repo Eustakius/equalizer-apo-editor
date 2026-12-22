@@ -1,0 +1,125 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Choice, Field, Label, Switch, ToolButton, ValueSlider } from "widgets.slint";
+
+export enum InputKind { number, text, choice, path }
+
+export struct InspectorField {
+    id: string,
+    label: string,
+    kind: InputKind,
+    text: string,
+    unit: string,
+    options: [string],
+    index: int,
+    /// The slider is left out when there is nothing sensible to slide over.
+    slider: bool,
+    position: float,
+    origin: float,
+    hint: string,
+}
+
+export global InspectorData {
+    in property <string> title;
+    in property <string> summary;
+    in property <bool> active;
+    in property <bool> enabled;
+    in property <bool> can-toggle;
+    in property <int> line-type;
+    in property <[InspectorField]> fields;
+
+    /// Every keystroke, and then once when the user is done.
+    callback typed(id: string, text: string);
+    callback edited();
+    callback picked(id: string, index: int);
+    callback nudged(id: string, steps: int);
+    callback grabbed();
+    callback slid(id: string, position: float);
+    callback dropped();
+    callback browse(id: string);
+    callback type-picked(index: int);
+    callback toggled();
+}
+
+export component Inspector inherits Rectangle {
+    in property <[string]> line-types;
+
+    if !InspectorData.active: VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        Text { text: "No line selected"; color: Theme.text; font-size: 14px; horizontal-alignment: center; }
+        Text { text: "Pick a line in the chain, or a node in the graph."; color: Theme.text-muted; horizontal-alignment: center; wrap: word-wrap; }
+    }
+    if InspectorData.active: ScrollView {
+        content-width: self.visible-width;
+        VerticalLayout {
+            padding: 16px;
+            padding-top: 12px;
+            spacing: 10px;
+            alignment: start;
+            Text { text: InspectorData.title; color: Theme.text; font-size: 18px; font-weight: 600; }
+            Text { text: InspectorData.summary; color: Theme.text-muted; font-size: 12px; overflow: elide; }
+            HorizontalLayout {
+                spacing: 14px;
+                padding-bottom: 6px;
+                Switch {
+                    text: "Enabled";
+                    enabled: InspectorData.can-toggle;
+                    checked: InspectorData.enabled;
+                    toggled => { InspectorData.toggled(); }
+                }
+                Choice {
+                    horizontal-stretch: 1;
+                    max-width: 220px;
+                    label: "Line type";
+                    options: root.line-types;
+                    index: InspectorData.line-type;
+                    picked(i) => { InspectorData.type-picked(i); }
+                }
+            }
+            for field in InspectorData.fields: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Label { text: field.label; width: 76px; }
+                    if field.kind == InputKind.choice: Choice {
+                        horizontal-stretch: 1;
+                        label: field.label;
+                        options: field.options;
+                        index: field.index;
+                        picked(i) => { InspectorData.picked(field.id, i); }
+                    }
+                    if field.kind == InputKind.number && field.slider: ValueSlider {
+                        label: field.label;
+                        position: field.position;
+                        origin: field.origin;
+                        grabbed => { InspectorData.grabbed(); }
+                        moved(position) => { InspectorData.slid(field.id, position); }
+                        dropped => { InspectorData.dropped(); }
+                        nudged(steps) => { InspectorData.nudged(field.id, steps); }
+                    }
+                    if field.kind != InputKind.choice: Field {
+                        name: field.id;
+                        label: field.label;
+                        numeric: field.kind == InputKind.number;
+                        width: field.kind == InputKind.number ? 124px : self.preferred-width;
+                        horizontal-stretch: field.kind == InputKind.number ? 0 : 1;
+                        text: field.text;
+                        unit: field.unit;
+                        edited(text) => { InspectorData.typed(field.id, text); }
+                        accepted => { InspectorData.edited(); }
+                        nudged(steps) => { InspectorData.nudged(field.id, steps); }
+                    }
+                    if field.kind == InputKind.path: ToolButton {
+                        text: "Browse...";
+                        clicked => { InspectorData.browse(field.id); }
+                    }
+                }
+                if field.hint != "": HorizontalLayout {
+                    padding-left: 86px;
+                    Text { text: field.hint; color: Theme.text-muted; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+}

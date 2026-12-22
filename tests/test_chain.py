@@ -3,6 +3,7 @@
 Run with: python tests/test_chain.py
 """
 
+import math
 import os
 import sys
 import tempfile
@@ -58,6 +59,40 @@ def test_copy():
           str(parsed))
 
 
+#: An echo on channels of its own: -6 dB direct, the echo 20 dB below it.
+ECHO = ("Preamp: -6 dB\nCopy: L2=R R2=L\nChannel: L2 R2\nPreamp: -20 dB\n"
+        "Copy: L=L+L2 R=R+R2\nChannel: L R\n")
+#: 0 dB plus -20 dB, in phase.
+ECHO_SUM = 20 * math.log10(1.1)
+
+
+def test_created_channels():
+    result = gains("Copy: L2=R\nChannel: L2\nPreamp: -20 dB")
+    check("lines for a channel made by Copy leave L and R alone",
+          flat(result["L"], 0.0) and flat(result["R"], 0.0), f"{result['L'][0]:+.2f}")
+    check("only the device's channels are returned", list(result) == ["L", "R"], str(list(result)))
+
+    result = gains(ECHO)
+    check("a created channel keeps its processing when mixed back",
+          flat(result["L"], ECHO_SUM - 6) and flat(result["R"], ECHO_SUM - 6),
+          f"{result['L'][0]:+.2f}")
+
+    result = gains("Copy: Echo_1=0.1*L\nChannel: all\nPreamp: -20 dB\nCopy: L=L+echo_1")
+    check("Channel: all includes created channels",
+          flat(result["L"], ECHO_SUM - 20), f"{result['L'][0]:+.2f}")
+
+    result = gains("Channel: C\nPreamp: -20 dB")
+    check("an unknown channel selects nothing", flat(result["L"], 0.0), f"{result['L'][0]:+.2f}")
+
+    with tempfile.TemporaryDirectory() as folder:
+        with open(os.path.join(folder, "left.txt"), "w", encoding="utf-8") as handle:
+            handle.write("Channel: L\nPreamp: -4 dB\n")
+        result = gains("Include: left.txt\nPreamp: -2 dB", base_dir=folder)
+        check("the selection made in an Include ends with it",
+              flat(result["L"], -6.0) and flat(result["R"], -2.0),
+              f"L {result['L'][0]:+.2f} R {result['R'][0]:+.2f}")
+
+
 def test_if():
     text = (
         "If: sampleRate == 44100\nPreamp: -10 dB\n"
@@ -111,6 +146,15 @@ def test_preamp_and_cache():
     check("auto preamp ignores the existing preamp", abs(peak - 6.0) < 0.05, f"{peak:+.2f}")
     check("auto preamp cancels the peak with headroom", abs(preamp + 6.3) < 0.05, f"{preamp:+.2f}")
 
+    preamp, peak = analysis.auto_preamp(parse_config(ECHO))
+    check("auto preamp keeps the echo's own preamp",
+          abs(peak - ECHO_SUM) < 0.01 and abs(preamp + ECHO_SUM + 0.3) < 0.01, f"{peak:+.2f}")
+    for text, row in ((ECHO, 0), ("# note\nPreamp: -1 dB\nPreamp: -2 dB", 1),
+                      ("Channel: L2\nPreamp: -15 dB", None), ("# Preamp: -3 dB", None),
+                      ("If: false\nPreamp: -3 dB\nEndIf:", None)):
+        found = analysis.main_preamp(parse_config(text))
+        check(f"main preamp of {text.splitlines()[0]!r}", found == row, str(found))
+
     filt = lines[1]
     first = analysis.line_response(filt, FREQS)
     filt.index = 7
@@ -121,6 +165,7 @@ def test_preamp_and_cache():
 
 def main():
     test_copy()
+    test_created_channels()
     test_if()
     test_include()
     test_preamp_and_cache()

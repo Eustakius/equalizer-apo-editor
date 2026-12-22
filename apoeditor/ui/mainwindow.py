@@ -1228,12 +1228,9 @@ class MainWindow(QMainWindow):
             base_dir=self.config_dir,
         )
         preamp = round(preamp, 1)
-        existing = [line for line in self.lines if isinstance(line, PreampLine) and line.enabled]
-        if existing:
-            existing[0].gain = preamp
-            for extra in existing[1:]:
-                extra.gain = 0.0
-            row = self.lines.index(existing[0])
+        row = dsp_analysis.main_preamp(self.lines)
+        if row is not None:
+            self.lines[row].gain = preamp
             self.chain_model.refresh_row(row)
             if row == self.selected_index:
                 self.inspector.refresh()
