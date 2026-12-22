@@ -4,10 +4,19 @@ A replacement for Equalizer APO's `Editor.exe`: an interactive EQ graph,
 headphone corrections, presets and per-device profiles, built for machines
 where the stock editor crashes on startup and useful everywhere else.
 
-![Dragging a filter on the response graph](docs/demo.gif)
+There are two versions, with the same layout:
 
-Built with Python and PySide6, the same Qt toolkit the stock editor uses, so
-it behaves like a native Windows application rather than an approximation.
+**Full version**: every feature. Built with Python and PySide6, the same Qt
+toolkit the stock editor uses, so it behaves like a native Windows application
+rather than an approximation.
+
+![Full version: dragging a filter on the response graph](docs/demo.gif)
+
+**Rust version**: the Editor page only so far, rebuilt in Rust and
+[Slint](https://slint.dev). It opens almost at once and uses a fraction of the
+memory.
+
+![Rust version: a filter is dragged until it clips, then Auto preamp fixes it](docs/demo-rust.gif)
 
 ## Why this exists
 
@@ -22,6 +31,23 @@ just reads `config.txt`. So a broken editor does not stop you equalising; it
 only stops you editing comfortably. This replaces that one piece, and then goes
 further than the original.
 
+## Which version?
+
+| | Full version | Rust version |
+|---|---|---|
+| Editor page: graph, processing chain, inspector, Auto preamp, Bypass, presets | ✓ | ✓ |
+| AutoEQ, Library, Devices, Health and Measure pages | ✓ | not yet |
+| Import, Export, Restore backup, Share, Account, command palette, hotkeys | ✓ | not yet |
+| A slider beside every number, on/off switches, a Peak meter that fixes clipping when clicked | | ✓ |
+| Window appears after | 1.1 s | 0.1 s |
+| Memory | 90 MB | 13 MB |
+| Size on disk | 71 MB | 15 MB |
+
+Measured on one laptop (median of 7 starts of each, lean build of the full version)
+with [`rust/tools/startup.py`](rust/tools/startup.py). Both edit the same
+`config.txt`, both show the same curves, and Equalizer APO does the audio either
+way, so the sound does not depend on the version. Not sure? Take the full one.
+
 ## Installing
 
 ### Installer (recommended, no Python needed)
@@ -30,6 +56,9 @@ Download `ApoEditorPro-Setup-<version>.exe` from the
 [latest release](https://github.com/Eustakius/equalizer-apo-editor/releases/latest)
 and run it. It:
 
+- **asks which version you want**, full or Rust. The one you pick replaces the
+  one you have, along with its shortcuts; your configuration, presets and
+  backups stay. Run it again to switch back;
 - installs per user to `%LOCALAPPDATA%\Programs\ApoEditor`, without admin
   rights, and upgrades an earlier install in place;
 - **bundles Equalizer APO 1.4.2** (the unmodified official installer) and
@@ -50,12 +79,15 @@ is installed to `licenses\EqualizerAPO-NOTICE.txt`.
 |---|---|---|
 | `ApoEditor-win64.zip` | ~30 MB | Everything except the Measure page |
 | `ApoEditorPro-win64.zip` | ~43 MB | Adds the live analyzer and microphone measurement |
+| `ApoEditorRust-win64.zip` | ~7 MB | The Rust version |
 
-Extract it anywhere and run `ApoEditor.exe` (or `ApoEditorPro.exe`). Keep the
-`_internal` folder next to the exe. The portable builds need an existing
-Equalizer APO installation.
+Extract it anywhere and run `ApoEditor.exe`, `ApoEditorPro.exe` or
+`ApoEditorRust.exe`. Keep the `_internal` folder next to the exe, where there is
+one. The portable builds need an existing Equalizer APO installation. To try the
+Rust version without touching your sound, start it with `--copy`: it then edits
+a private copy of your configuration.
 
-Both are unsigned, so SmartScreen warns on first run: **More info → Run
+All are unsigned, so SmartScreen warns on first run: **More info → Run
 anyway**. The release notes and `SHA256SUMS.txt` list the checksums. winget
 and Scoop manifests are in [`packaging/`](packaging/README.md).
 
@@ -98,12 +130,14 @@ installation, located via the `HKLM\SOFTWARE\EqualizerAPO` registry key.
 
 ### Building the installer
 
-Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). The bundled Equalizer
-APO installer is not in git: download `EqualizerAPO-x64-1.4.2.exe` from the
-official release page (<https://sourceforge.net/projects/equalizerapo/files/>)
-into `installer\vendor\`, then build the Pro standalone and run:
+Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php), and Rust for the
+[Rust version](rust/README.md). The bundled Equalizer APO installer is not in
+git: download `EqualizerAPO-x64-1.4.2.exe` from the official release page
+(<https://sourceforge.net/projects/equalizerapo/files/>) into
+`installer\vendor\`, then build the Pro standalone and run:
 
 ```bat
+python rust\tools\package.py
 iscc /DFlavor=Pro installer\ApoEditor.iss
 ```
 
@@ -121,12 +155,14 @@ The installer lands in `dist\`.
 - **The selected line's own curve** is shaded under the total, the zone above
   0 dB is tinted as the clipping zone, and a hover readout shows frequency and
   level. Magnitude, phase and group delay, per channel, at any sample rate.
-- **Whole-chain analysis.** `Copy` is modelled as a channel mix, `Include` files
+- **Whole-chain analysis.** `Copy` is modelled as a channel mix, with the channels
+  it creates (`Copy: Echo=L`) processed on their own as in Equalizer APO; `Include` files
   are followed, `If`/`ElseIf`/`Else` arms are chosen from the sample rate and
   channel count, and `Convolution` impulse responses are read and transformed
   in the background.
 - **Peak meter and Auto preamp** (`Ctrl+Shift+P`): the preamp is set from the
-  chain's measured peak so nothing clips.
+  chain's measured peak so nothing clips. Only the main preamp changes: one that
+  keeps an echo or a single channel quiet stays as it is.
 - **Compare**: snapshot the curve for A/B, or overlay a measurement or target
   CSV (REW, AutoEQ, Squiglink exports) or another preset.
 - **Processing chain** as a compact list: nesting for Device/Channel/Stage/If
@@ -286,6 +322,8 @@ apoeditor/
   settings.py preferences           update.py  opt-in release check
   paths.py    locates the Equalizer APO installation
 presets/voicing/   device-independent use-case tone shapes
+rust/              the Rust version, with its own README
+installer/         Inno Setup script for both versions, and its CI test
 tools/             autoeq_import.py, build_voicings.py, make_icon.py
 tests/             one script per area, plus offscreen GUI tests
 packaging/         winget and Scoop manifests
@@ -319,6 +357,8 @@ coefficient formula fails in the suite rather than in someone's ears.
   types only the low and high shelves (14, 15) are known; other bands are
   skipped with a warning.
 - No target curve is bundled; overlays come from your own files.
+- The ParametricEQ export has no channels: filters that belong to an echo or to
+  one channel are written as if they applied to everything.
 - Windows only, since Equalizer APO is.
 
 ## Credits
@@ -331,6 +371,7 @@ coefficient formula fails in the suite rather than in someone's ears.
   measurement-derived corrections the example presets are decoded from.
 - [SoundCard](https://github.com/bastibe/SoundCard) by Bastian Bechtold, for
   WASAPI capture in the Pro build.
+- [Slint](https://slint.dev), the user interface toolkit of the Rust version.
 - Filter coefficients follow Robert Bristow-Johnson's Audio EQ Cookbook.
 
 ## License
