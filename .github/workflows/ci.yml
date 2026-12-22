@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, "release/**"]
     tags: ["v*"]
   pull_request:
 
@@ -33,9 +33,40 @@ jobs:
           }
           if ($failed) { Write-Error "Failed: $($failed -join ', ')"; exit 1 }
 
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The window test needs somebody's desktop; see rust/README.md.
+      - name: Test the core
+        run: cargo test --lib --locked
+        working-directory: rust
+      - name: Build
+        run: python rust/tools/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ApoEditorRust
+          path: dist/ApoEditorRust
+          if-no-files-found: error
+
+  installer:
+    needs: rust
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ApoEditorRust
+          path: dist/ApoEditorRust
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Install, switch versions, uninstall
+        shell: pwsh
+        run: installer\test.ps1 -Iscc "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, rust, installer]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -55,6 +86,11 @@ jobs:
           python -m PyInstaller --noconfirm --clean ApoEditor.spec
           python -m PyInstaller --noconfirm ApoEditorPro.spec
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: ApoEditorRust
+          path: dist/ApoEditorRust
+
       # Runs only when a code-signing certificate is configured: a base64
       # PFX in the SIGNING_CERT secret and its password in SIGNING_PASSWORD.
       - name: Sign executables
@@ -65,7 +101,7 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_CERT))
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
             Where-Object FullName -like "*x64*" | Select-Object -First 1
-          foreach ($exe in "dist\ApoEditor\ApoEditor.exe", "dist\ApoEditorPro\ApoEditorPro.exe") {
+          foreach ($exe in "dist\ApoEditor\ApoEditor.exe", "dist\ApoEditorPro\ApoEditorPro.exe", "dist\ApoEditorRust\ApoEditorRust.exe") {
             & $signtool.FullName sign /f $pfx /p $env:SIGNING_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $exe
             if ($LASTEXITCODE -ne 0) { exit 1 }
           }
@@ -76,16 +112,21 @@ jobs:
         run: |
           Compress-Archive -Path dist\ApoEditor -DestinationPath ApoEditor-win64.zip
           Compress-Archive -Path dist\ApoEditorPro -DestinationPath ApoEditorPro-win64.zip
-          $lines = foreach ($zip in "ApoEditor-win64.zip", "ApoEditorPro-win64.zip") {
+          Compress-Archive -Path dist\ApoEditorRust -DestinationPath ApoEditorRust-win64.zip
+          $lines = foreach ($zip in "ApoEditor-win64.zip", "ApoEditorPro-win64.zip", "ApoEditorRust-win64.zip") {
             "$((Get-FileHash $zip -Algorithm SHA256).Hash)  $zip"
           }
           $lines | Set-Content SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
 
+      # A draft, because the installer is built and attached by hand;
+      # see packaging/README.md.
       - uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
             ApoEditor-win64.zip
             ApoEditorPro-win64.zip
+            ApoEditorRust-win64.zip
             SHA256SUMS.txt
           generate_release_notes: true

@@ -2,14 +2,18 @@
 
 Both manifests point at the `ApoEditor-win64.zip` that CI attaches to every
 `v*` tag, next to a `SHA256SUMS.txt`. Neither is submitted yet; the
-`0000…` hashes are placeholders until the first 2.0.0 release exists.
+`0000…` hashes are placeholders until one is.
 
 ## Releasing
 
-1. Bump `__version__` in `apoeditor/__init__.py`.
-2. Tag and push: `git tag v2.0.0 && git push origin v2.0.0`.
-3. CI runs the tests, builds the lean and Pro folders, zips them, writes
-   `SHA256SUMS.txt` and publishes the release.
+1. Bump `__version__` in `apoeditor/__init__.py`, `AppVersion` in
+   `installer/ApoEditor.iss`, `version` in `rust/Cargo.toml` and the manifests
+   here.
+2. Tag and push: `git tag v2.1.0 && git push origin v2.1.0`.
+3. CI runs the tests, builds the lean, Pro and Rust folders, zips them, writes
+   `SHA256SUMS.txt` and drafts the release.
+4. Extract the Pro and Rust zips into `dist\`, build the installer from them
+   (see the main README), attach it and its checksum, and publish the draft.
 
 Code signing is off. It switches on by itself once the repository has a
 `SIGNING_CERT` secret (a base64 `.pfx`) and a `SIGNING_PASSWORD` secret.

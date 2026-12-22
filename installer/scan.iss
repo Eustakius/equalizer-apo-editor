@@ -4,6 +4,8 @@
   A copy is ApoEditor.exe or ApoEditorPro.exe next to an _internal folder,
   which is how a runnable PyInstaller build is laid out; a bare exe without it
   (PyInstaller's intermediate build folder, a stray download) is not counted.
+  The Rust version is a bare exe, so only the installed one is counted: its
+  folder may be deleted with it, which must never be somebody's Downloads.
 
   Order matters because the scan has a time budget: Equalizer APO's folder,
   the user's profile and the per-user Programs folder first, Program Files
@@ -49,6 +51,12 @@ begin
   { These get their own targeted passes. }
   if AtDriveRoot and ((N = 'users') or (N = 'program files') or (N = 'program files (x86)')) then
     Result := True;
+end;
+
+function IsEditorExe(const Name: String): Boolean;
+begin
+  Result := (CompareText(Name, 'ApoEditor.exe') = 0) or (CompareText(Name, 'ApoEditorPro.exe') = 0)
+    or (CompareText(Name, 'ApoEditorRust.exe') = 0);
 end;
 
 procedure AddCopy(const Exe: String);
@@ -136,8 +144,7 @@ begin
       begin
         Target := ShortcutTarget(Path);
         Name := ExtractFileName(Target);
-        if ((CompareText(Name, 'ApoEditor.exe') = 0) or (CompareText(Name, 'ApoEditorPro.exe') = 0))
-          and FileExists(Target) then
+        if IsEditorExe(Name) and FileExists(Target) then
         begin
           AddCopy(Target);
           LinkTargets.Add(Target);
@@ -157,7 +164,7 @@ procedure ScanUninstallEntries(RootKey: Integer; const Key: String);
 var
   Names: TArrayOfString;
   I: Integer;
-  Sub, DisplayName, Location, Icon: String;
+  Sub, DisplayName, Location, Icon, Exe: String;
 begin
   if not RegGetSubkeyNames(RootKey, Key, Names) then
     Exit;
@@ -176,7 +183,15 @@ begin
       if RegQueryStringValue(RootKey, Sub, 'DisplayIcon', Icon) then
         Location := ExtractFileDir(RemoveQuotes(Icon));
     if (Location <> '') and DirExists(Location) then
+    begin
       ScanDir(RemoveBackslash(Location), 2, False);
+      Exe := AddBackslash(Location) + 'ApoEditorRust.exe';
+      if FileExists(Exe) and (Copies.IndexOf(Exe) < 0) then
+      begin
+        Copies.Add(Exe);
+        Log('Found the installed Rust version: ' + Exe);
+      end;
+    end;
   end;
 end;
 
