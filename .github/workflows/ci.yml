@@ -33,7 +33,8 @@ jobs:
           }
           if ($failed) { Write-Error "Failed: $($failed -join ', ')"; exit 1 }
 
-  rust:
+  # Apart from the build, which shares nothing with it: each takes ten minutes.
+  rust-test:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +42,11 @@ jobs:
       - name: Test the core
         run: cargo test --lib --locked
         working-directory: rust
+
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - name: Build
         run: python rust/tools/package.py
       - uses: actions/upload-artifact@v4
@@ -66,7 +72,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, rust, installer]
+    needs: [test, rust-test, installer]
     runs-on: windows-latest
     permissions:
       contents: write
