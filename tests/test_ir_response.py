@@ -92,6 +92,15 @@ def main():
               abs(analysis.magnitude_db(result["L"])[10]) < 0.01
               and analysis.magnitude_db(result["R"])[10] < -200)
 
+        # The first selected channel gets the first IR channel, whichever it is.
+        result = analysis.compute_response(
+            parse_config("Channel: R\nConvolution: stereo.wav"), freqs, base_dir=folder,
+            compute_ir=True,
+        )
+        check("IR channels count from the first selected channel",
+              abs(analysis.magnitude_db(result["R"])[10]) < 0.01,
+              f"{analysis.magnitude_db(result['R'])[10]:+.1f}")
+
         # Not yet transformed and not asked to: skipped and noted as pending.
         path = os.path.join(folder, "pending.wav")
         write_wav(path, 48000, [[1.0, 0.0]], 1, 16)

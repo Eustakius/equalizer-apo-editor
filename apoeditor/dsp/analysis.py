@@ -5,7 +5,8 @@ multiplications, which is far cheaper than carrying a numerical library into
 the packaged build. Curves are plain lists of floats.
 
 Beyond the filters themselves the chain models `Copy` (as a channel mix,
-assuming the same test signal on every input), `Include` (inline, relative to
+assuming the same test signal on every input, creating channels it is the
+first to name), `Include` (inline, relative to
 the including file), `If`/`ElseIf`/`Else`/`EndIf` (with the variables the
 analysis knows) and `Convolution` (once its IR has been transformed, see
 `convolution`). Anything the calculation had to approximate is reported
@@ -25,6 +26,7 @@ from ..config.model import (
     ConvolutionLine,
     CopyLine,
     DelayLine,
+    DeviceLine,
     ElseIfLine,
     ElseLine,
     EndIfLine,
@@ -33,6 +35,7 @@ from ..config.model import (
     IfLine,
     IncludeLine,
     PreampLine,
+    StageLine,
 )
 from . import convolution
 from .biquad import coefficients_for
@@ -120,20 +123,16 @@ def _graphic_eq_response(line: GraphicEqLine, freqs) -> list[complex]:
 
 
 def _parse_channels(text: str, available: list[str]) -> list[str]:
-    text = text.strip().lower()
-    if not text or text == "all":
+    """The channels a `Channel` line selects, in the device's order.
+
+    Unknown names are skipped, and a line with nothing else selects nothing,
+    as in Equalizer APO: the lines after it then change nothing.
+    """
+    tokens = text.replace(",", " ").split()
+    if any(token.lower() == "all" for token in tokens):
         return list(available)
-    selected: list[str] = []
-    for token in text.replace(",", " ").split():
-        if token.isdigit():
-            index = int(token) - 1
-            if 0 <= index < len(available):
-                selected.append(available[index])
-        else:
-            for name in available:
-                if name.lower() == token:
-                    selected.append(name)
-    return selected or list(available)
+    selected = {_channel_name(token, available) for token in tokens}
+    return [name for name in available if name in selected]
 
 
 # ---------------------------------------------------------------------------
@@ -210,13 +209,16 @@ def parse_copy(expression: str, available: list[str]) -> list[tuple[str, list[tu
     """`L=1.075*L+-0.075*R R=R` -> [(dest, [(factor, source), ...]), ...].
 
     A dB factor is a gain (`-6dB*C` is half of C). Constant terms, which only
-    add a DC offset, are dropped. Unknown channels are skipped.
+    add a DC offset, are dropped. An unknown source is skipped; an unknown
+    destination is a channel this line creates.
     """
     assignments = []
     for dest_token, rhs in _ASSIGNMENT.findall(expression.strip()):
         dest = _channel_name(dest_token, available)
         if dest is None:
-            continue
+            if dest_token[0].isdigit():
+                continue
+            dest = dest_token
         terms: list[tuple[float, str]] = []
         for part in rhs.replace(" ", "").split("+"):
             if not part:
@@ -236,18 +238,16 @@ def parse_copy(expression: str, available: list[str]) -> list[tuple[str, list[tu
     return assignments
 
 
-def _apply_copy(line: CopyLine, state: dict[str, list[complex]], count: int) -> None:
-    channels = list(state)
-    silent = [0j] * count
+def _apply_copy(line: CopyLine, state: dict[str, list[complex]], channels: list[str], count: int) -> None:
     updates = {}
     for dest, terms in parse_copy(line.expression, channels):
         mixed = [0j] * count
         for factor, source in terms:
-            values = state.get(source, silent)
-            mixed = [m + factor * v for m, v in zip(mixed, values)]
+            mixed = [m + factor * v for m, v in zip(mixed, state[source])]
         updates[dest] = mixed
     # Every right-hand side reads the state from before this line.
     state.update(updates)
+    channels += [name for name in updates if name not in channels]
 
 
 # ---------------------------------------------------------------------------
@@ -358,6 +358,7 @@ class _Context:
     def __init__(self, freqs, fs, channels, notes, compute_ir) -> None:
         self.freqs = freqs
         self.fs = fs
+        #: The device's channels, then those that Copy lines have created.
         self.channels = channels
         self.notes = notes
         self.compute_ir = compute_ir
@@ -377,8 +378,8 @@ def _condition(ctx: _Context, line) -> bool:
     return value
 
 
-def _apply_lines(lines, state, active, ctx: _Context, base_dir, stop_index=None):
-    """Run `lines` over `state` in place; returns the channel selection after."""
+def _apply_lines(lines, state, active, ctx: _Context, base_dir, stop_index=None) -> None:
+    """Run `lines` over `state` in place, starting with `active` selected."""
     count = len(ctx.freqs)
     branches: list[_Branch] = []
 
@@ -418,10 +419,11 @@ def _apply_lines(lines, state, active, ctx: _Context, base_dir, stop_index=None)
             active = _parse_channels(line.channels, ctx.channels)
             continue
         if isinstance(line, CopyLine):
-            _apply_copy(line, state, count)
+            _apply_copy(line, state, ctx.channels, count)
             continue
         if isinstance(line, IncludeLine):
-            active = _apply_include(line, state, active, ctx, base_dir)
+            # A Channel line in there does not reach beyond its own file.
+            _apply_include(line, state, active, ctx, base_dir)
             continue
         if isinstance(line, ConvolutionLine):
             _apply_convolution(line, state, active, ctx, base_dir)
@@ -433,28 +435,25 @@ def _apply_lines(lines, state, active, ctx: _Context, base_dir, stop_index=None)
         for name in active:
             channel = state[name]
             state[name] = [channel[i] * section[i] for i in range(count)]
-    return active
 
 
-def _apply_include(line: IncludeLine, state, active, ctx: _Context, base_dir):
+def _apply_include(line: IncludeLine, state, active, ctx: _Context, base_dir) -> None:
     from ..config.parser import parse_config
 
     path = _resolve(line.path, base_dir)
     key = os.path.normcase(os.path.abspath(path))
     if key in ctx.including or len(ctx.including) >= MAX_INCLUDE_DEPTH:
         ctx.note(NOTE_INCLUDE_LOOP, line.path)
-        return active
+        return
     try:
         with open(path, "r", encoding="utf-8-sig", errors="replace") as handle:
             text = handle.read()
     except OSError:
         ctx.note(NOTE_MISSING_FILE, line.path)
-        return active
+        return
     ctx.including.append(key)
     try:
-        return _apply_lines(
-            parse_config(text), state, active, ctx, os.path.dirname(path)
-        )
+        _apply_lines(parse_config(text), state, active, ctx, os.path.dirname(path))
     finally:
         ctx.including.pop()
 
@@ -475,8 +474,9 @@ def _apply_convolution(line: ConvolutionLine, state, active, ctx: _Context, base
         ctx.note(NOTE_PENDING_IR, path)
         return
     count = len(ctx.freqs)
-    for name in active:
-        section = spectra.response(ctx.channels.index(name), ctx.freqs)
+    # The first selected channel gets the file's first channel, and so on.
+    for position, name in enumerate(active):
+        section = spectra.response(position, ctx.freqs)
         channel = state[name]
         state[name] = [channel[i] * section[i] for i in range(count)]
 
@@ -499,9 +499,10 @@ def compute_response(
     """
     channels = list(channels or DEFAULT_CHANNELS)
     state = {name: [1 + 0j] * len(freqs) for name in channels}
-    ctx = _Context(freqs, fs, channels, notes, compute_ir)
+    ctx = _Context(freqs, fs, list(channels), notes, compute_ir)
     _apply_lines(lines, state, list(channels), ctx, base_dir, stop_index)
-    return state
+    # Channels that Copy created are heard only where they are mixed back.
+    return {name: state[name] for name in channels}
 
 
 def magnitude_db(response) -> list[float]:
@@ -517,6 +518,29 @@ def peak_gain_db(responses: dict[str, list[complex]]) -> float:
     return peak
 
 
+def main_preamp(lines) -> int | None:
+    """Row of the Preamp that sets the level of everything, if there is one.
+
+    That is the first one, unless a line before it splits the signal up. A
+    later one belongs to its own channel or device, such as the -15 dB that
+    keeps an echo quiet, and is part of the sound.
+    """
+    splits = (ChannelLine, CopyLine, DeviceLine, StageLine, IfLine, IncludeLine)
+    for row, line in enumerate(lines):
+        if not line.enabled:
+            continue
+        if isinstance(line, PreampLine):
+            return row
+        if isinstance(line, splits):
+            return None
+    return None
+
+
+def without_main_preamp(lines) -> list:
+    row = main_preamp(lines)
+    return [line for index, line in enumerate(lines) if index != row]
+
+
 def auto_preamp(
     lines,
     fs: float = 48000.0,
@@ -524,15 +548,15 @@ def auto_preamp(
     base_dir: str | None = None,
     headroom: float = 0.3,
 ) -> tuple[float, float]:
-    """(preamp that keeps the chain at or below 0 dB, peak without preamp).
+    """(preamp that keeps the chain at or below 0 dB, peak without it).
 
-    Existing Preamp lines are ignored, so the result replaces them. The
-    chain is sampled densely from 10 Hz to 22 kHz to catch narrow peaks.
+    The main Preamp is ignored, so the result replaces it; every other one
+    stays as it is. The chain is sampled densely from 10 Hz to 22 kHz to
+    catch narrow peaks.
     """
-    filtered = [line for line in lines if not isinstance(line, PreampLine)]
     freqs = log_frequencies(10.0, 22000.0, 4096)
     responses = compute_response(
-        filtered, freqs, fs=fs, channels=channels, base_dir=base_dir, compute_ir=True
+        without_main_preamp(lines), freqs, fs=fs, channels=channels, base_dir=base_dir, compute_ir=True
     )
     peak = peak_gain_db(responses)
     return -(max(peak, 0.0) + headroom), peak

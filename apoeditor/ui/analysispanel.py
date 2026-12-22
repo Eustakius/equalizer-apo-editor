@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..config.model import FilterLine, PreampLine
+from ..config.model import ChannelLine, FilterLine, PreampLine
 from ..dsp import analysis, convolution, curves
 
 MAGNITUDE, PHASE, GROUP_DELAY = "Magnitude", "Phase", "Group delay"
@@ -555,9 +555,24 @@ class _IrLoader(QRunnable):
         self.signals.done.emit(self.path, True)
 
 
-def preamp_offset(lines) -> float:
-    """Sum of enabled top-level Preamp gains: where filter nodes sit."""
-    return sum(line.gain for line in lines if isinstance(line, PreampLine) and line.enabled)
+def line_levels(lines) -> list[float]:
+    """The level each line works at, where its node sits: the enabled Preamps
+    on its path added up. Lines for channels that `Copy` created, such as an
+    echo, have a level of their own below the main one."""
+    known = {name.lower() for name in analysis.CHANNEL_NAMES} | {"all"}
+    totals, path, paths = [0.0], 0, []  # path 0 is the main one
+    for line in lines:
+        if line.enabled and isinstance(line, ChannelLine):
+            names = line.channels.lower().replace(",", " ").split()
+            if not names or any(name in known or name.isdigit() for name in names):
+                path = 0
+            else:
+                path = len(totals)
+                totals.append(0.0)
+        elif line.enabled and isinstance(line, PreampLine):
+            totals[path] += line.gain
+        paths.append(path)
+    return [totals[0] + (totals[path] if path else 0.0) for path in paths]
 
 
 class AnalysisPanel(QWidget):
@@ -566,7 +581,7 @@ class AnalysisPanel(QWidget):
     #: Highest gain of the whole chain at the selected rate, in dB.
     peakChanged = Signal(float)
     nodeSelected = Signal(int)
-    #: row, frequency, filter gain (preamp offset already removed)
+    #: row, frequency, filter gain (the line's level already removed)
     nodeDragged = Signal(int, float, float)
     nodeReleased = Signal(int)
     nodeWheel = Signal(int, int)
@@ -583,20 +598,22 @@ class AnalysisPanel(QWidget):
         self._failed: dict[str, float] = {}
         self._ir_signals = _IrSignals(self)
         self._ir_signals.done.connect(self._on_ir_loaded)
-        self._offset = 0.0
+        #: Per line, what its gain is measured from; see line_levels.
+        self._levels: list[float] = []
         #: Overlays as (name, raw points or None, fixed values or None).
         self._overlay_sources: list[tuple[str, list | None, list | None]] = []
 
         self.graph = ResponseGraph(self)
         self.graph.nodePressed.connect(self.nodeSelected)
         self.graph.nodeDragged.connect(
-            lambda row, fc, value: self.nodeDragged.emit(row, fc, value - self._offset)
+            lambda row, fc, value: self.nodeDragged.emit(row, fc, value - self._level(row))
         )
         self.graph.nodeReleased.connect(self.nodeReleased)
         self.graph.nodeWheel.connect(self.nodeWheel)
         self.graph.nodeMenu.connect(self.nodeMenu)
         self.graph.addRequested.connect(
-            lambda fc, value: self.addRequested.emit(fc, value - self._offset)
+            lambda fc, value: self.addRequested.emit(
+                fc, value - self._level(self._selected_index))
         )
 
         self.mode_combo = QComboBox(self)
@@ -706,22 +723,28 @@ class AnalysisPanel(QWidget):
         else:
             curves_db = {k: analysis.group_delay_ms(v, freqs) for k, v in responses.items()}
 
-        self._offset = preamp_offset(self._lines)
+        self._levels = line_levels(self._lines)
         self.graph.nodes = self._nodes()
         self.graph.selected_row = self._selected_index
-        self.graph.baseline = self._offset
+        self.graph.baseline = self._level(self._selected_index)
         self.graph.contribution = self._contribution(freqs, fs)
         self.graph.freqs = freqs
         self.graph.overlays = self._overlays(freqs, curves_db)
         self._rebuild_overlay_menu()
         self.graph.set_curves(curves_db, freqs, mode)
 
+    def _level(self, row: int | None) -> float:
+        """The level at `row`; without one, where a line added at the end works."""
+        if not self._levels:
+            return 0.0
+        return self._levels[row if row is not None and 0 <= row < len(self._levels) else -1]
+
     def _nodes(self) -> list[Node]:
         nodes = []
         for row, line in enumerate(self._lines):
             if isinstance(line, FilterLine) and line.uses_fc:
                 gain = line.gain if line.uses_gain else 0.0
-                nodes.append(Node(row, line.fc, gain + self._offset, line.uses_gain,
+                nodes.append(Node(row, line.fc, gain + self._levels[row], line.uses_gain,
                                   line.enabled, str(line.index)))
         return nodes
 
@@ -735,7 +758,7 @@ class AnalysisPanel(QWidget):
         section = analysis.line_response(line, freqs, fs)
         if section is None:
             return None
-        return [v + self._offset for v in analysis.magnitude_db(section)]
+        return [v + self._levels[index] for v in analysis.magnitude_db(section)]
 
     # -- overlays ------------------------------------------------------
     def add_snapshot(self, name: str = "Snapshot") -> None:
@@ -754,7 +777,7 @@ class AnalysisPanel(QWidget):
     def add_config_overlay(self, name: str, lines, base_dir: str | None = None) -> None:
         freqs = analysis.log_frequencies()
         response = analysis.compute_response(
-            lines, freqs, fs=self.rate, channels=self.channels[:1], base_dir=base_dir,
+            lines, freqs, fs=self.rate, channels=self.channels, base_dir=base_dir,
             compute_ir=True,
         )
         values = analysis.magnitude_db(next(iter(response.values())))

@@ -116,6 +116,13 @@ def test_exports():
           f"{len(points)} from {points[0][0]}")
     check("Wavelet export peaks at 0 dB", abs(max(g for _, g in points)) < 0.11)
 
+    # An echo of the bass alone, 20 dB down: it must stay that quiet.
+    echo = parse_config("Preamp: -6 dB\nCopy: L2=L\nChannel: L2\nPreamp: -20 dB\n"
+                        "Filter 1: ON LP Fc 100 Hz\nCopy: L=L+L2\n")
+    points = parse_config(formats.exporter("wavelet").function(echo))[0].points
+    spread = max(g for _, g in points) - min(g for _, g in points)
+    check("Wavelet export keeps an echo quiet", 0.5 < spread < 1.6, f"{spread:.2f} dB")
+
     with tempfile.TemporaryDirectory() as folder:
         with open(os.path.join(folder, "inner.txt"), "w", encoding="utf-8") as handle:
             handle.write("Preamp: -4 dB\n")

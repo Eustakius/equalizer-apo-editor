@@ -68,8 +68,9 @@ def _heading(parent, title: str, subtitle: str) -> QWidget:
 def _preview(lines, graph: ResponseGraph, base_dir: str | None = None) -> float:
     """Draw `lines` on a preview graph; returns the peak gain."""
     freqs = analysis.log_frequencies(20.0, 20000.0, 512)
+    # Both channels, although one is drawn: a preset may mix R into L.
     response = analysis.compute_response(
-        lines, freqs, channels=["L"], base_dir=base_dir, compute_ir=True
+        lines, freqs, base_dir=base_dir, compute_ir=True
     )
     values = analysis.magnitude_db(response["L"])
     graph.set_curves({"L": values}, freqs, "Magnitude")
