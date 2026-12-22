@@ -1,0 +1,47 @@
+// Colours and motion. Two dark themes share every component; only the
+// surfaces differ. Muted text keeps at least 4.5:1 contrast on all of them.
+export global Theme {
+    in-out property <bool> oled;
+    /// Zero when Windows has animations switched off.
+    in property <duration> motion: 130ms;
+
+    // Surfaces, back to front.
+    out property <color> window: oled ? #000000 : #202020;
+    out property <color> layer: oled ? #050505 : #262626;
+    out property <color> card: oled ? #0b0b0b : #2d2d2d;
+    out property <color> plot: oled ? #000000 : #1f1f1f;
+    out property <color> flyout: oled ? #141414 : #2f2f2f;
+
+    out property <color> stroke: oled ? #262626 : #3a3a3a;
+    out property <color> divider: oled ? #1c1c1c : #323232;
+    out property <color> hover: #ffffff12;
+    out property <color> pressed: #ffffff0a;
+    out property <color> selected: #ffffff1a;
+    out property <color> field: oled ? #101010 : #333333;
+    out property <color> field-hover: oled ? #171717 : #383838;
+    out property <color> field-active: oled ? #060606 : #1f1f1f;
+    out property <color> rail: oled ? #3a3a3a : #5c5c5c;
+    out property <color> thumb: oled ? #1f1f1f : #454545;
+
+    out property <color> text: #ffffff;
+    out property <color> text-secondary: oled ? #b4b4bb : #c8c8cc;
+    out property <color> text-muted: oled ? #92929b : #a5a5ac;
+
+    out property <color> accent: #38bdf8;
+    out property <color> accent-hover: #5ccbfa;
+    out property <color> on-accent: #00131d;
+    out property <color> accent-soft: #38bdf826;
+    out property <color> accent-text: #8fdcff;
+
+    out property <color> good: #34c759;
+    out property <color> warn: #f5a524;
+    out property <color> danger: #d92f2f;
+
+    out property <color> grid-minor: oled ? #161616 : #282828;
+    out property <color> grid-major: oled ? #262626 : #363636;
+    out property <color> zero-line: oled ? #52525b : #6b6b73;
+    out property <color> clip-zone: #ef44441c;
+
+    out property <length> radius: 4px;
+    out property <length> radius-card: 8px;
+}

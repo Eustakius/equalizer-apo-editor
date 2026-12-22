@@ -1,0 +1,409 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Focus, Splitter, ToolButton } from "widgets.slint";
+import { Curve, Graph, GraphData, GraphNode, GraphOptions, Tick } from "graph.slint";
+import { Chain, ChainData, ChainRow } from "chain.slint";
+import { InputKind, Inspector, InspectorData, InspectorField } from "inspector.slint";
+
+export { ChainData, ChainRow, Curve, Focus, GraphData, GraphNode, InputKind, InspectorData, InspectorField, Theme, Tick }
+
+export enum PeakState { ok, warn, clip, bypass }
+
+component Separator inherits Rectangle {
+    width: 13px;
+    horizontal-stretch: 0;
+    Rectangle { width: 1px; height: 20px; background: Theme.stroke; }
+}
+
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+    height: 60px;
+    accessible-role: tab;
+    accessible-label: text;
+    accessible-item-selected: selected;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        x: 6px;
+        y: 2px;
+        width: parent.width - 12px;
+        height: parent.height - 4px;
+        border-radius: Theme.radius + 1px;
+        background: root.selected ? Theme.selected : touch.has-hover || keys.has-focus ? Theme.hover : transparent;
+        border-width: keys.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+        animate background { duration: Theme.motion; }
+        Rectangle {
+            x: 0;
+            width: 3px;
+            height: root.selected ? 20px : 0px;
+            border-radius: 1.5px;
+            background: Theme.accent;
+            animate height { duration: Theme.motion; easing: ease-out; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            HorizontalLayout { alignment: center; Image { source: root.icon; width: 22px; height: 22px; } }
+            Text {
+                text: root.text;
+                color: root.selected ? Theme.text : Theme.text-secondary;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return { root.clicked(); return accept; }
+            reject
+        }
+    }
+}
+
+// The level and the button that fixes it, as one control.
+component PeakGroup inherits Rectangle {
+    in property <PeakState> state;
+    in property <string> text;
+    callback fix();
+    height: 34px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: state == PeakState.clip ? Theme.danger : Theme.stroke;
+    clip: true;
+    HorizontalLayout {
+        level := Rectangle {
+            background: root.state == PeakState.clip ? Theme.danger : root.state == PeakState.warn ? Theme.warn.with-alpha(0.22) : transparent;
+            animate background { duration: Theme.motion; }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: root.state == PeakState.clip ? white : root.state == PeakState.ok ? Theme.good : Theme.warn;
+                    }
+                }
+                Text { min-width: 86px; text: root.text; color: Theme.text; font-weight: 600; vertical-alignment: center; }
+            }
+            TouchArea {
+                enabled: root.state == PeakState.clip;
+                mouse-cursor: self.enabled ? pointer : default;
+                clicked => { root.fix(); }
+            }
+            Tooltip {
+                text: @markdown("Highest gain of the whole chain. Above 0 dB, loud audio clips: click to fix it.");
+            }
+        }
+        Rectangle { width: 1px; background: root.border-color; }
+        ToolButton {
+            text: "Auto preamp";
+            tip: "Set the preamp so the chain never goes above 0 dB";
+            border-radius: 0;
+            clicked => { root.fix(); }
+        }
+    }
+}
+
+component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.divider;
+}
+
+export component AppWindow inherits Window {
+    in property <string> document: "config.txt";
+    in property <string> version;
+    in property <string> status;
+    in property <string> counts;
+    in property <bool> instant: true;
+    in property <bool> bypassed;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <PeakState> peak-state;
+    in property <string> peak-text: "Peak";
+    in property <[string]> filter-types;
+    in property <[string]> line-types;
+    in-out property <int> page;
+    in-out property <bool> show-graph: true;
+    in-out property <bool> about-open;
+
+    callback command(name: string);
+    callback ir-loaded(path: string, ok: bool);
+    callback line-added(index: int);
+    callback line-type-picked(index: int);
+    callback filter-type-picked(index: int);
+    public function show-row(row: int) { chain.show-row(row); }
+
+    property <bool> chain-keys: Focus.field == "";
+    property <float> graph-share: 0.43;
+    property <float> chain-share: 0.6;
+    property <[{ name: string, icon: image }]> pages: [
+        { name: "Editor", icon: @image-url("icons/editor.svg") },
+        { name: "Library", icon: @image-url("icons/library.svg") },
+        { name: "AutoEQ", icon: @image-url("icons/autoeq.svg") },
+        { name: "Devices", icon: @image-url("icons/devices.svg") },
+        { name: "Measure", icon: @image-url("icons/measure.svg") },
+        { name: "Health", icon: @image-url("icons/health.svg") },
+        { name: "Account", icon: @image-url("icons/account.svg") },
+    ];
+
+    title: document + " - Equalizer APO Editor (Rust)";
+    icon: @image-url("icons/app.svg");
+    preferred-width: 1280px;
+    // Fits a 1080p laptop screen at 125 % scaling, menu and title bar included.
+    preferred-height: 740px;
+    min-width: 960px;
+    min-height: 560px;
+    background: Theme.window;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+
+    MenuBar {
+        Menu {
+            title: "File";
+            MenuItem { title: "New"; shortcut: @keys(Control + N); activated => { root.command("new"); } }
+            MenuItem { title: "Open..."; shortcut: @keys(Control + O); activated => { root.command("open"); } }
+            MenuItem { title: "Save"; shortcut: @keys(Control + S); activated => { root.command("save"); } }
+            MenuItem { title: "Save as..."; shortcut: @keys(Control + Shift + S); activated => { root.command("save-as"); } }
+            MenuSeparator { }
+            MenuItem { title: "Load preset..."; shortcut: @keys(Control + L); activated => { root.command("load-preset"); } }
+            MenuItem { title: "Save as preset..."; shortcut: @keys(Control + Alt + S); activated => { root.command("save-preset"); } }
+            MenuItem { title: "Import... (full version only)"; enabled: false; }
+            MenuItem { title: "Export (full version only)"; enabled: false; }
+            MenuSeparator { }
+            MenuItem { title: "Open backup folder"; activated => { root.command("backups"); } }
+            MenuSeparator { }
+            MenuItem { title: "Quit"; shortcut: @keys(Control + Q); activated => { root.command("quit"); } }
+        }
+        Menu {
+            title: "Edit";
+            MenuItem { title: "Undo"; enabled: root.can-undo; shortcut: root.chain-keys ? @keys(Control + Z) : @keys(); activated => { root.command("undo"); } }
+            MenuItem { title: "Redo"; enabled: root.can-redo; shortcut: root.chain-keys ? @keys(Control + Y) : @keys(); activated => { root.command("redo"); } }
+            MenuSeparator { }
+            MenuItem { title: "Cut line"; shortcut: root.chain-keys ? @keys(Control + X) : @keys(); activated => { root.command("cut"); } }
+            MenuItem { title: "Copy line"; shortcut: root.chain-keys ? @keys(Control + C) : @keys(); activated => { root.command("copy"); } }
+            MenuItem { title: "Paste lines"; shortcut: root.chain-keys ? @keys(Control + V) : @keys(); activated => { root.command("paste"); } }
+            MenuItem { title: "Duplicate line"; shortcut: @keys(Control + D); activated => { root.command("duplicate"); } }
+            MenuItem { title: "Delete line"; shortcut: @keys(Control + Delete); activated => { root.command("delete"); } }
+            MenuSeparator { }
+            MenuItem { title: "Add filter"; shortcut: @keys(Control + Return); activated => { root.command("add-filter"); } }
+            Menu {
+                title: "Add line";
+                for type[i] in root.line-types: MenuItem { title: type; activated => { root.line-added(i); } }
+            }
+            MenuSeparator { }
+            MenuItem { title: "Find in chain"; shortcut: @keys(Control + F); activated => { chain.focus-search(); } }
+        }
+        Menu {
+            title: "View";
+            MenuItem { title: "Response graph"; checkable: true; checked: root.show-graph; activated => { root.show-graph = !root.show-graph; } }
+            Menu {
+                title: "Compare";
+                MenuItem { title: "Snapshot current curve"; activated => { root.command("snapshot"); } }
+                MenuItem { title: "Overlay a preset..."; activated => { root.command("overlay"); } }
+                MenuItem { title: "Clear comparison"; enabled: GraphData.overlays > 0; activated => { root.command("clear-overlays"); } }
+            }
+            Menu {
+                title: "Theme";
+                MenuItem { title: Theme.oled ? "Fluent Dark" : "Fluent Dark  (in use)"; activated => { root.command("theme-fluent"); } }
+                MenuItem { title: Theme.oled ? "OLED Black  (in use)" : "OLED Black"; activated => { root.command("theme-oled"); } }
+            }
+        }
+        Menu {
+            title: "Tools";
+            MenuItem { title: "Auto preamp"; shortcut: @keys(Control + Shift + A); activated => { root.command("auto-preamp"); } }
+            MenuItem { title: "Bypass"; shortcut: @keys(Control + B); activated => { root.command("bypass"); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "Configuration reference"; activated => { root.command("reference"); } }
+            MenuSeparator { }
+            MenuItem { title: "About"; activated => { root.about-open = true; } }
+        }
+    }
+
+    VerticalLayout {
+        // -- toolbar --------------------------------------------------------
+        HorizontalLayout {
+            height: 48px;
+            padding: 7px;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 4px;
+            ToolButton { icon: @image-url("icons/save.svg"); tip: "Save (Ctrl+S)"; clicked => { root.command("save"); } }
+            ToolButton { icon: @image-url("icons/undo.svg"); tip: "Undo (Ctrl+Z)"; enabled: root.can-undo; clicked => { root.command("undo"); } }
+            ToolButton { icon: @image-url("icons/redo.svg"); tip: "Redo (Ctrl+Y)"; enabled: root.can-redo; clicked => { root.command("redo"); } }
+            Separator { }
+            ToolButton { icon: @image-url("icons/add.svg"); text: "Add filter"; tip: "Add a filter after the selected line (Ctrl+Enter)"; clicked => { root.command("add-filter"); } }
+            ToolButton {
+                icon: @image-url("icons/chevron-down.svg");
+                side-padding: 1px;
+                tip: "Add another kind of line";
+                clicked => { add-menu.show({ x: 0, y: self.height + 2px }); }
+                // Empty, so it never reacts to a right-click by itself.
+                add-menu := ContextMenuArea {
+                    x: 0;
+                    y: 0;
+                    width: 0;
+                    height: 0;
+                    Menu {
+                        for type[i] in root.line-types: MenuItem { title: type; activated => { root.line-added(i); } }
+                    }
+                }
+            }
+            Separator { }
+            ToolButton { icon: @image-url("icons/preset.svg"); text: "Load preset"; tip: "Put a preset into the open file (Ctrl+L)"; clicked => { root.command("load-preset"); } }
+            ToolButton { icon: @image-url("icons/save-as.svg"); text: "Save as preset"; tip: "Keep this chain as a preset file (Ctrl+Alt+S)"; clicked => { root.command("save-preset"); } }
+            Rectangle { horizontal-stretch: 1; }
+            ToolButton { icon: @image-url("icons/bypass.svg"); text: "Bypass"; checkable: true; checked: root.bypassed; tip: "Hear the audio without any processing (Ctrl+B)"; clicked => { root.command("bypass"); } }
+            ToolButton { text: root.instant ? "Instant: on" : "Instant: off"; checkable: true; checked: root.instant; tip: "Save every change as you make it"; clicked => { root.command("instant"); } }
+            Rectangle { width: 4px; }
+            PeakGroup { state: root.peak-state; text: root.peak-text; fix => { root.command("auto-preamp"); } }
+            Rectangle { width: 4px; }
+            ToolButton { icon: @image-url("icons/search.svg"); tip: "Find in the chain (Ctrl+F)"; clicked => { chain.focus-search(); } }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 1;
+            // -- sidebar ----------------------------------------------------
+            VerticalLayout {
+                width: 86px;
+                alignment: start;
+                padding-top: 2px;
+                for item[i] in root.pages: NavItem {
+                    icon: item.icon;
+                    text: item.name;
+                    selected: root.page == i;
+                    clicked => { root.page = i; }
+                }
+            }
+
+            // -- pages ------------------------------------------------------
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.layer;
+                border-top-left-radius: Theme.radius-card;
+                border-width: 1px;
+                border-color: Theme.divider;
+                clip: true;
+
+                editor := Rectangle {
+                    visible: root.page == 0;
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height - 16px;
+
+                    property <length> graph-height: root.show-graph ? clamp(self.height * root.graph-share, 190px, max(190px, self.height - 190px)) : 0px;
+                    property <length> chain-width: clamp(self.width * root.chain-share, 380px, max(380px, self.width - 320px));
+                    property <length> lower-y: root.show-graph ? graph-height + 8px : 0px;
+
+                    if root.show-graph: Card {
+                        x: 0;
+                        y: 0;
+                        height: editor.graph-height;
+                        VerticalLayout {
+                            padding: 8px;
+                            spacing: 6px;
+                            GraphOptions { command(name) => { root.command(name); } }
+                            Graph {
+                                vertical-stretch: 1;
+                                filter-types: root.filter-types;
+                                command(name) => { root.command(name); }
+                                filter-type-picked(i) => { root.filter-type-picked(i); }
+                            }
+                        }
+                    }
+                    if root.show-graph: Splitter {
+                        horizontal: true;
+                        x: 0;
+                        y: editor.graph-height;
+                        height: 8px;
+                        dragged(offset) => { root.graph-share = clamp((editor.graph-height + offset) / editor.height, 0.2, 0.8); }
+                    }
+                    Card {
+                        x: 0;
+                        y: editor.lower-y;
+                        width: editor.chain-width;
+                        height: parent.height - self.y;
+                        chain := Chain {
+                            line-types: root.line-types;
+                            command(name) => { root.command(name); }
+                            line-added(i) => { root.line-added(i); }
+                            line-type-picked(i) => { root.line-type-picked(i); }
+                        }
+                    }
+                    Splitter {
+                        x: editor.chain-width;
+                        y: editor.lower-y;
+                        width: 8px;
+                        height: parent.height - self.y;
+                        dragged(offset) => { root.chain-share = clamp((editor.chain-width + offset) / editor.width, 0.2, 0.8); }
+                    }
+                    Card {
+                        x: editor.chain-width + 8px;
+                        y: editor.lower-y;
+                        width: parent.width - self.x;
+                        height: parent.height - self.y;
+                        clip: true;
+                        Inspector { line-types: root.line-types; }
+                    }
+                }
+
+                if root.page != 0: VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    HorizontalLayout { alignment: center; Image { source: root.pages[root.page].icon; width: 48px; height: 48px; } }
+                    Text { text: root.pages[root.page].name + " is not in the Rust version yet"; color: Theme.text; font-size: 18px; font-weight: 600; horizontal-alignment: center; }
+                    Text { text: "Only the Editor page has been rebuilt so far. The full version has this page."; color: Theme.text-muted; horizontal-alignment: center; }
+                }
+            }
+        }
+
+        // -- status bar -------------------------------------------------------
+        HorizontalLayout {
+            height: 28px;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 16px;
+            Text { horizontal-stretch: 1; text: root.status; color: Theme.text-secondary; font-size: 12px; vertical-alignment: center; overflow: elide; }
+            Text { text: root.counts; color: Theme.text-secondary; font-size: 12px; vertical-alignment: center; }
+        }
+    }
+
+    if root.about-open: Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { root.about-open = false; } }
+        Rectangle {
+            width: 420px;
+            height: 330px;
+            background: Theme.flyout;
+            border-radius: Theme.radius-card;
+            border-width: 1px;
+            border-color: Theme.stroke;
+            TouchArea { }
+            VerticalLayout {
+                padding: 24px;
+                spacing: 10px;
+                Text { text: "Equalizer APO Editor"; color: Theme.text; font-size: 20px; font-weight: 600; }
+                Text { text: "Rust version " + root.version + ", with the Editor page only. Equalizer APO does the audio processing; this program only edits its configuration file."; color: Theme.text-secondary; wrap: word-wrap; }
+                AboutSlint { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    ToolButton { text: "Close"; checked: true; clicked => { root.about-open = false; } }
+                }
+            }
+        }
+    }
+}

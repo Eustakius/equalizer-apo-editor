@@ -1,0 +1,268 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Field, Focus, Label } from "widgets.slint";
+
+export struct ChainRow {
+    /// Position in the file.
+    line: int,
+    badge: string,
+    /// Filters fill the columns, everything else only `text`.
+    is-filter: bool,
+    text: string,
+    freq: string,
+    gain: string,
+    q: string,
+    depth: int,
+    enabled: bool,
+    can-toggle: bool,
+    foldable: bool,
+    folded: bool,
+}
+
+export global ChainData {
+    in property <[ChainRow]> rows;
+    /// Row on screen and line in the file; -1 when nothing is selected.
+    in property <int> selected-row: -1;
+    in property <int> selected: -1;
+    in property <int> lines;
+    in property <string> search;
+
+    callback select(line: int);
+    callback toggle(line: int);
+    callback fold(line: int);
+    /// Drop the selected line in front of the row at this position.
+    callback drop-at(row: int);
+    callback searched(text: string);
+    /// Returns whether the key means something here.
+    callback key(text: string, control: bool) -> bool;
+}
+
+component Row inherits Rectangle {
+    in property <ChainRow> item;
+    in property <bool> selected;
+    callback pressed();
+    callback menu-requested(x: length, y: length);
+    callback dragged(y: length);
+    callback dropped();
+    callback cancelled();
+
+    property <color> ink: item.enabled ? Theme.text : Theme.text-muted;
+    property <length> grab-y;
+    property <bool> held;
+    property <bool> dragging;
+
+    accessible-role: list-item;
+    accessible-label: item.badge + " " + item.text + " " + item.freq + " " + item.gain + " " + item.q;
+    accessible-item-selected: selected;
+
+    Rectangle {
+        y: 1px;
+        height: parent.height - 2px;
+        border-radius: Theme.radius;
+        background: root.selected ? Theme.selected : touch.has-hover ? Theme.hover : transparent;
+        animate background { duration: Theme.motion; }
+        Rectangle {
+            x: 0;
+            width: 3px;
+            height: root.selected ? 16px : 0px;
+            border-radius: 1.5px;
+            background: Theme.accent;
+            animate height { duration: Theme.motion; easing: ease-out; }
+        }
+    }
+
+    touch := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                root.grab-y = self.mouse-y;
+                root.held = event.button == PointerEventButton.left;
+                root.dragging = false;
+                root.pressed();
+            } else if event.kind == PointerEventKind.up {
+                root.held = false;
+                if root.dragging {
+                    root.dragging = false;
+                    root.dropped();
+                }
+                // Not on the press: Windows gives the release to an open
+                // menu, and the row would go on believing it is held.
+                if event.button == PointerEventButton.right {
+                    root.menu-requested(self.mouse-x, self.mouse-y);
+                }
+            } else if event.kind == PointerEventKind.cancel {
+                root.held = false;
+                if root.dragging {
+                    root.dragging = false;
+                    root.cancelled();
+                }
+            }
+        }
+        moved => {
+            if root.held && abs((self.mouse-y - root.grab-y) / 1px) > 6 { root.dragging = true; }
+            if root.dragging { root.dragged(self.mouse-y); }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px + root.item.depth * 18px;
+        padding-right: 12px;
+        spacing: 8px;
+        Rectangle {
+            width: 18px;
+            if root.item.foldable: Image {
+                source: root.item.folded ? @image-url("icons/chevron-right.svg") : @image-url("icons/chevron-down.svg");
+                width: 14px;
+                height: 14px;
+            }
+            if root.item.foldable: TouchArea { clicked => { ChainData.fold(root.item.line); } }
+        }
+        Rectangle {
+            width: 22px;
+            if root.item.can-toggle: Rectangle {
+                width: dot.has-hover ? 14px : 12px;
+                height: self.width;
+                border-radius: self.width / 2;
+                background: root.item.enabled ? Theme.accent : transparent;
+                border-width: root.item.enabled ? 0px : 2px;
+                border-color: Theme.text-muted;
+                animate width, background { duration: Theme.motion; }
+            }
+            dot := TouchArea { enabled: root.item.can-toggle; clicked => { ChainData.toggle(root.item.line); } }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 46px;
+                height: 20px;
+                border-radius: Theme.radius;
+                background: root.item.badge == "" ? transparent : root.item.enabled ? Theme.accent-soft : Theme.hover;
+                Text {
+                    text: root.item.badge;
+                    color: root.item.enabled ? Theme.accent-text : Theme.text-muted;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
+        }
+        if !root.item.is-filter: Text {
+            horizontal-stretch: 1;
+            text: root.item.text;
+            color: root.ink;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.item.is-filter: Text { width: 64px; text: root.item.text; color: root.ink; vertical-alignment: center; }
+        if root.item.is-filter: Text { width: 78px; text: root.item.freq; color: root.ink; vertical-alignment: center; horizontal-alignment: right; }
+        if root.item.is-filter: Text { width: 74px; text: root.item.gain; color: root.ink; vertical-alignment: center; horizontal-alignment: right; }
+        if root.item.is-filter: Rectangle { width: 8px; }
+        if root.item.is-filter: Text { min-width: 0; horizontal-stretch: 1; text: root.item.q; color: root.item.enabled ? Theme.text-secondary : Theme.text-muted; vertical-alignment: center; horizontal-alignment: left; overflow: elide; }
+    }
+}
+
+export component Chain inherits VerticalLayout {
+    in property <[string]> line-types;
+    // Where a dragged line would land; -1 when nothing is being dragged.
+    property <int> drop-row: -1;
+    property <length> row-height: 30px;
+    callback command(name: string);
+    callback line-type-picked(index: int);
+    callback line-added(index: int);
+    public function focus-search() { search.focus(); }
+    public function focus-list() { keys.focus(); }
+    public function show-row(row: int) { if row >= 0 { list.ensure-row-visible(row, ScrollBehavior.instant); } }
+
+    padding: 12px;
+    spacing: 8px;
+
+    HorizontalLayout {
+        height: 32px;
+        spacing: 12px;
+        Text { text: "Processing chain"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+        Rectangle { horizontal-stretch: 1; }
+        search := Field {
+            name: "search";
+            width: clamp(root.width * 0.5, 160px, 320px);
+            icon: @image-url("icons/search.svg");
+            text: ChainData.search;
+            label: "Filter the chain";
+            placeholder: "Filter the chain (Ctrl+F)";
+            edited(text) => { ChainData.searched(text); }
+            escaped => { self.clear(); ChainData.searched(""); keys.focus(); }
+        }
+    }
+
+    Rectangle {
+        vertical-stretch: 1;
+        keys := FocusScope {
+            changed has-focus => { if self.has-focus { Focus.field = ""; } }
+            key-pressed(event) => {
+                if ChainData.key(event.text, event.modifiers.control) { accept } else { reject }
+            }
+        }
+        list := ListView {
+            for row[i] in ChainData.rows: Row {
+                height: root.row-height;
+                item: row;
+                selected: i == ChainData.selected-row;
+                pressed => { keys.focus(); ChainData.select(row.line); }
+                menu-requested(x, y) => {
+                    menu.show({ x: x, y: i * root.row-height + y + list.content-y });
+                }
+                dragged(y) => {
+                    root.drop-row = clamp(round((i * root.row-height + y) / root.row-height), 0, ChainData.rows.length);
+                }
+                dropped => {
+                    if root.drop-row >= 0 { ChainData.drop-at(root.drop-row); }
+                    root.drop-row = -1;
+                }
+                cancelled => { root.drop-row = -1; }
+            }
+        }
+        if root.drop-row >= 0: Rectangle {
+            y: root.drop-row * root.row-height + list.content-y - 1px;
+            x: 8px;
+            width: parent.width - 24px;
+            height: 2px;
+            background: Theme.accent;
+        }
+        if ChainData.rows.length == 0: VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: ChainData.lines == 0 ? "Nothing here yet" : "No line matches";
+                color: Theme.text;
+                font-size: 14px;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: ChainData.lines == 0 ? "Add a filter, or double-click the graph." : "Clear the filter to see the whole chain.";
+                color: Theme.text-muted;
+                horizontal-alignment: center;
+            }
+        }
+        // Empty, so it never reacts to a right-click by itself.
+        menu := ContextMenuArea {
+            x: 0;
+            y: 0;
+            width: 0;
+            height: 0;
+            Menu {
+                Menu {
+                    title: "Insert line";
+                    for type[i] in root.line-types: MenuItem { title: type; activated => { root.line-added(i); } }
+                }
+                Menu {
+                    title: "Change type";
+                    for type[i] in root.line-types: MenuItem { title: type; activated => { root.line-type-picked(i); } }
+                }
+                MenuItem { title: "Enable / disable"; activated => { root.command("toggle"); } }
+                MenuItem { title: "Duplicate"; activated => { root.command("duplicate"); } }
+                MenuSeparator { }
+                MenuItem { title: "Move up"; activated => { root.command("up"); } }
+                MenuItem { title: "Move down"; activated => { root.command("down"); } }
+                MenuSeparator { }
+                MenuItem { title: "Remove"; activated => { root.command("delete"); } }
+            }
+        }
+    }
+}

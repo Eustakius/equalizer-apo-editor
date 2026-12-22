@@ -1,0 +1,472 @@
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+
+// Which text field has the keyboard. Editing shortcuts such as Ctrl+C belong
+// to the field while this is not empty, and to the chain otherwise.
+export global Focus {
+    in-out property <string> field;
+}
+
+export component Label inherits Text {
+    color: Theme.text-secondary;
+    vertical-alignment: center;
+}
+
+component FocusRing inherits Rectangle {
+    in property <bool> shown;
+    border-radius: Theme.radius;
+    border-width: shown ? 2px : 0px;
+    border-color: Theme.text;
+}
+
+component Tip inherits Rectangle {
+    in property <string> text;
+    background: Theme.flyout;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    HorizontalLayout {
+        padding: 8px;
+        padding-top: 5px;
+        padding-bottom: 6px;
+        Text { text: root.text; color: Theme.text; font-size: 12px; }
+    }
+}
+
+export component ToolButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <image> trailing;
+    in property <string> tip;
+    in property <bool> enabled: true;
+    in property <bool> checkable;
+    in property <bool> checked;
+    in property <length> side-padding: text == "" ? 7px : 10px;
+    callback clicked();
+
+    height: 34px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius;
+    border-width: checked ? 1px : 0px;
+    border-color: Theme.accent;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : checked ? Theme.accent-soft : transparent;
+    animate background { duration: Theme.motion; }
+    opacity: enabled ? 1 : 0.4;
+
+    accessible-role: button;
+    accessible-label: text != "" ? text : tip;
+    accessible-enabled: enabled;
+    accessible-checkable: checkable;
+    accessible-checked: checked;
+    accessible-action-default => { root.clicked(); }
+
+    HorizontalLayout {
+        padding-left: root.side-padding;
+        padding-right: root.side-padding;
+        spacing: 7px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image { source: root.icon; width: 20px; height: 20px; }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.checked ? Theme.accent-text : Theme.text;
+            vertical-alignment: center;
+        }
+        if root.trailing.width > 0: VerticalLayout {
+            alignment: center;
+            Image { source: root.trailing; width: 16px; height: 16px; }
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    FocusRing { shown: keys.has-focus; }
+    Tooltip {
+        if root.tip != "": Tip { text: root.tip; }
+    }
+}
+
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    height: 32px;
+    horizontal-stretch: 0;
+    opacity: enabled ? 1 : 0.4;
+    accessible-role: switch;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { root.toggled(); }
+
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            track := Rectangle {
+                width: 40px;
+                height: 20px;
+                border-radius: 10px;
+                border-width: root.checked ? 0px : 1px;
+                border-color: Theme.text-muted;
+                background: root.checked ? (touch.has-hover ? Theme.accent-hover : Theme.accent) : Theme.field;
+                animate background { duration: Theme.motion; }
+                Rectangle {
+                    width: touch.has-hover ? 14px : 12px;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    x: root.checked ? parent.width - self.width - (20px - self.width) / 2 : (20px - self.width) / 2;
+                    background: root.checked ? Theme.on-accent : Theme.text-secondary;
+                    animate x, width { duration: Theme.motion; easing: ease-out; }
+                }
+                FocusRing { border-radius: 10px; shown: keys.has-focus; }
+            }
+        }
+        if root.text != "": Text { text: root.text; color: Theme.text; vertical-alignment: center; }
+    }
+    touch := TouchArea { enabled: root.enabled; clicked => { root.toggled(); } }
+    keys := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.toggled();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+export component CheckBox inherits Rectangle {
+    in property <bool> checked;
+    in property <string> text;
+    in property <string> tip;
+    callback toggled();
+
+    height: 32px;
+    horizontal-stretch: 0;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => { root.toggled(); }
+
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: Theme.radius;
+                border-width: root.checked ? 0px : 1px;
+                border-color: Theme.text-muted;
+                background: root.checked ? (touch.has-hover ? Theme.accent-hover : Theme.accent) : touch.has-hover ? Theme.field-hover : Theme.field;
+                animate background { duration: Theme.motion; }
+                if root.checked: Path {
+                    width: 12px;
+                    height: 9px;
+                    commands: "M1 4.5L4.5 8L11 1";
+                    stroke: Theme.on-accent;
+                    stroke-width: 1.8px;
+                    stroke-line-cap: round;
+                    stroke-line-join: round;
+                }
+                FocusRing { shown: keys.has-focus; }
+            }
+        }
+        Text { text: root.text; color: Theme.text; vertical-alignment: center; }
+    }
+    touch := TouchArea { clicked => { root.toggled(); } }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.toggled();
+                return accept;
+            }
+            reject
+        }
+    }
+    Tooltip {
+        if root.tip != "": Tip { text: root.tip; }
+    }
+}
+
+export component ValueSlider inherits Rectangle {
+    /// 0 to 1.
+    in property <float> position;
+    /// Where the filled part of the rail starts.
+    in property <float> origin;
+    in property <string> label;
+    callback grabbed();
+    callback moved(position: float);
+    callback dropped();
+    callback nudged(steps: int);
+
+    height: 32px;
+    min-width: 80px;
+    horizontal-stretch: 1;
+    accessible-role: slider;
+    accessible-label: label;
+    accessible-value: round(position * 100) + "%";
+
+    property <length> travel: self.width - 20px;
+    property <bool> holding;
+
+    Rectangle {
+        x: 10px;
+        width: root.travel;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.rail;
+    }
+    Rectangle {
+        x: 10px + root.travel * min(root.position, root.origin);
+        width: root.travel * abs(root.position - root.origin);
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+    if root.origin > 0: Rectangle {
+        x: 9.5px + root.travel * root.origin;
+        width: 1px;
+        height: 10px;
+        background: Theme.text-muted;
+    }
+    Rectangle {
+        x: root.travel * root.position;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: Theme.thumb;
+        border-width: 1px;
+        border-color: Theme.stroke;
+        Rectangle {
+            width: touch.pressed ? 10px : touch.has-hover ? 14px : 12px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: Theme.accent;
+            animate width { duration: Theme.motion; }
+        }
+        FocusRing { border-radius: 10px; shown: keys.has-focus; }
+    }
+    touch := TouchArea {
+        function seek() {
+            root.moved(clamp((self.mouse-x - 10px) / root.travel, 0, 1));
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                root.holding = true;
+                root.grabbed();
+                self.seek();
+            } else if root.holding && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                root.holding = false;
+                root.dropped();
+            }
+        }
+        moved => { if root.holding { self.seek(); } }
+    }
+    keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.LeftArrow || event.text == Key.DownArrow {
+                root.nudged(-1);
+                return accept;
+            }
+            if event.text == Key.RightArrow || event.text == Key.UpArrow {
+                root.nudged(1);
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+component Spinner inherits Rectangle {
+    in property <bool> up;
+    callback clicked();
+    border-radius: 2px;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    Image {
+        source: root.up ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg");
+        width: 12px;
+        height: 12px;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+export component Field inherits Rectangle {
+    /// Unique among the fields on screen.
+    in property <string> name;
+    in property <string> text;
+    in property <string> placeholder;
+    in property <string> label;
+    in property <string> unit;
+    /// Right-aligned with arrows to step the value.
+    in property <bool> numeric;
+    in property <image> icon;
+    /// The user finished: Enter, or left a changed field.
+    callback accepted();
+    callback edited(text: string);
+    callback nudged(steps: int);
+    callback escaped();
+
+    height: 32px;
+    min-width: 60px;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.stroke;
+    background: input.has-focus ? Theme.field-active : touch.has-hover ? Theme.field-hover : Theme.field;
+    animate background { duration: Theme.motion; }
+    clip: true;
+    forward-focus: input;
+
+    function finish() {
+        if input.text != root.text {
+            root.accepted();
+        }
+        // Shows what the value became: rounded, clamped, or unchanged.
+        input.text = root.text;
+    }
+    public function select-all() { input.select-all(); }
+    public function clear() { input.text = ""; }
+
+    changed text => { if !input.has-focus || root.numeric { input.text = root.text; } }
+
+    touch := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: root.numeric ? 3px : 10px;
+        spacing: 6px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image { source: root.icon; width: 16px; height: 16px; }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            clip: true;
+            if input.text == "" && root.placeholder != "": Text {
+                width: 100%;
+                height: 100%;
+                text: root.placeholder;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                text: root.text;
+                color: Theme.text;
+                single-line: true;
+                vertical-alignment: center;
+                horizontal-alignment: root.numeric ? right : left;
+                selection-background-color: #0284c7;
+                selection-foreground-color: white;
+                accessible-role: text-input;
+                accessible-label: root.label;
+                accepted => { root.finish(); self.select-all(); }
+                edited => { root.edited(self.text); }
+                changed has-focus => {
+                    if self.has-focus {
+                        Focus.field = root.name;
+                        self.select-all();
+                    } else {
+                        if Focus.field == root.name { Focus.field = ""; }
+                        self.clear-selection();
+                        root.finish();
+                    }
+                }
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        self.text = root.text;
+                        root.escaped();
+                        return accept;
+                    }
+                    if root.numeric && event.text == Key.UpArrow {
+                        root.finish();
+                        root.nudged(event.modifiers.shift ? 10 : 1);
+                        return accept;
+                    }
+                    if root.numeric && event.text == Key.DownArrow {
+                        root.finish();
+                        root.nudged(event.modifiers.shift ? -10 : -1);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+        }
+        if root.unit != "": Text { text: root.unit; color: Theme.text-muted; vertical-alignment: center; }
+        if root.numeric: VerticalLayout {
+            width: 20px;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            Spinner { up: true; clicked => { root.finish(); root.nudged(1); } }
+            Spinner { clicked => { root.finish(); root.nudged(-1); } }
+        }
+    }
+    Rectangle {
+        y: parent.height - self.height;
+        height: input.has-focus ? 2px : 0px;
+        background: Theme.accent;
+    }
+}
+
+// The style's combo box, kept in step with `index` after the user picked
+// something (which replaces a plain binding).
+export component Choice inherits Rectangle {
+    in property <[string]> options;
+    in property <int> index;
+    in property <string> label;
+    callback picked(index: int);
+
+    height: 32px;
+    changed index => { combo.current-index = root.index; }
+    combo := ComboBox {
+        width: 100%;
+        height: 100%;
+        model: root.options;
+        current-index: root.index;
+        accessible-label: root.label;
+        selected => { root.picked(self.current-index); }
+    }
+}
+
+export component Splitter inherits Rectangle {
+    /// True when dragging changes a height.
+    in property <bool> horizontal;
+    /// How far the pointer is from where it grabbed the bar.
+    callback dragged(offset: length);
+    touch := TouchArea {
+        mouse-cursor: root.horizontal ? ns-resize : ew-resize;
+        moved => {
+            root.dragged(root.horizontal ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x);
+        }
+    }
+    Rectangle {
+        width: root.horizontal ? 36px : 3px;
+        height: root.horizontal ? 3px : 36px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        opacity: touch.pressed || touch.has-hover ? 1 : 0;
+        animate opacity { duration: Theme.motion; }
+    }
+}
